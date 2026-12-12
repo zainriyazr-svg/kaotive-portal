@@ -17,6 +17,14 @@ npx wrangler dev
 
 With `EMAIL_PROVIDER=log` (the default), login codes print in the terminal instead of being emailed.
 
+## Preview deploy
+
+Set `PREVIEW_CODES` to `"true"` and run `npx wrangler d1 execute kaotive-portal --remote --file scripts/demo-seed.sql`. Demo accounts (`team@example.com`, `client@example.com`) then see their login code on screen. Never enable this on the real portal.
+
+## Editing onboarding questions
+
+All questions live in `src/onboarding.ts`, grouped by section and tagged with the variants (light, standard, international) that ask them.
+
 ## Deploying (first time)
 
 1. `npx wrangler d1 create kaotive-portal` and paste the `database_id` into `wrangler.jsonc`.

@@ -15,7 +15,7 @@ export const normEmail = (e: string) => e.trim().toLowerCase()
 
 /** Sends a code if the email belongs to an active user. Always returns silently so
  *  the login page never reveals which emails have accounts. */
-export async function requestCode(env: Env, rawEmail: string): Promise<void> {
+export async function requestCode(env: Env, rawEmail: string): Promise<string | void> {
   const email = normEmail(rawEmail)
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return
   const user = await env.DB.prepare('SELECT id, name FROM users WHERE email = ? AND active = 1')
@@ -32,6 +32,9 @@ export async function requestCode(env: Env, rawEmail: string): Promise<void> {
      ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at,
        attempts = 0, sent_at = excluded.sent_at`,
   ).bind(email, await sha256(code), now() + CODE_TTL, now()).run()
+
+  // Preview deploy only: demo accounts see their code on screen instead of by email.
+  if (env.PREVIEW_CODES === 'true' && email.endsWith('@example.com')) return code
 
   await sendEmail(env, {
     to: email,

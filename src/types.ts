@@ -6,6 +6,8 @@ export type Env = {
   EMAIL_FROM: string
   EMAIL_PROVIDER: 'log' | 'resend'
   RESEND_API_KEY?: string
+  /** "true" only on the preview deploy: shows login codes on screen for @example.com demo accounts. */
+  PREVIEW_CODES?: string
 }
 
 export type User = {
