@@ -1,0 +1,21 @@
+{
+  "name": "kaotive-portal",
+  "version": "1.0.0",
+  "description": "Kaotive client portal",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc -p .",
+    "db:migrate:local": "wrangler d1 migrations apply kaotive-portal --local",
+    "db:migrate:remote": "wrangler d1 migrations apply kaotive-portal --remote"
+  },
+  "dependencies": {
+    "hono": "^5.0.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261210.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.173.1"
+  },
+  "private": true
+}

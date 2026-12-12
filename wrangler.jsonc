@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kaotive-portal",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "vars": {
+    "APP_NAME": "Kaotive Portal",
+    "APP_URL": "https://portal.kaotive.com",
+    "EMAIL_FROM": "Kaotive <portal@kaotive.com>",
+    // "log" prints login codes to the console (local dev only).
+    // "resend" uses Resend's free plan (needs RESEND_API_KEY secret).
+    "EMAIL_PROVIDER": "log"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kaotive-portal",
+      // Filled in after `wrangler d1 create kaotive-portal`
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    { "binding": "FILES", "bucket_name": "kaotive-portal-files" }
+  ]
+}
