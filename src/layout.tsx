@@ -8,6 +8,7 @@ const NAV: { href: string; label: string; show: (u: User) => boolean }[] = [
   { href: '/', label: 'Work', show: (u) => u.role !== 'client' },
   { href: '/clients', label: 'Clients', show: isStudio },
   { href: '/team', label: 'Team', show: (u) => u.role === 'owner' },
+  { href: '/finance', label: 'Finance', show: (u) => u.role === 'owner' },
   { href: '/', label: 'Home', show: (u) => u.role === 'client' },
   { href: '/onboarding', label: 'About you', show: (u) => u.role === 'client' },
 ]

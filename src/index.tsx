@@ -3,7 +3,7 @@ import { secureHeaders } from 'hono/secure-headers'
 import { csrf } from 'hono/csrf'
 import { HTTPException } from 'hono/http-exception'
 import { trimTrailingSlash } from 'hono/trailing-slash'
-import type { AppEnv } from './types'
+import type { AppEnv, Env } from './types'
 import { Layout, Title, type Brand } from './layout'
 import { loadUser, requireUser, requestCode, verifyCode, setSessionCookie, logout, normEmail } from './auth'
 import { safePath } from './util'
@@ -15,6 +15,8 @@ import { clientHome } from './routes/client'
 import { files } from './routes/files'
 import { share } from './routes/share'
 import { team } from './routes/team'
+import { finance } from './routes/finance'
+import { financeDaily } from './finance/daily'
 
 const app = new Hono<AppEnv>()
 
@@ -145,7 +147,12 @@ app.route('/d', deliverables)
 app.route('/files', files)
 app.route('/r', share)
 app.route('/team', team)
+app.route('/finance', finance)
 
 app.get('/health', (c) => c.json({ ok: true }))
 
-export default app
+export default {
+  fetch: app.fetch,
+  /** Runs every morning, see "triggers" in wrangler.jsonc. */
+  scheduled: (_event, env, ctx) => ctx.waitUntil(financeDaily(env)),
+} satisfies ExportedHandler<Env>

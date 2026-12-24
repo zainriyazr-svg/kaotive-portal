@@ -19,7 +19,7 @@ With `EMAIL_PROVIDER=log` (the default), login codes print in the terminal inste
 
 ## Tests
 
-`npm test` starts the app with an empty temporary database and walks a fake client through the whole flow, including the permission checks for every role. `npm run typecheck` checks types.
+`npm test` starts the app with an empty temporary database and walks a fake client through the whole flow, including the permission checks for every role. `test/finance.test.mjs` does the same for Finance. `npm run typecheck` checks types.
 
 ## How work moves
 
@@ -29,6 +29,19 @@ Client > project (or retainer cycle) > deliverable > versions. A deliverable goe
 - Every stage change goes through `move()` in `src/data.ts`. It only applies if the deliverable is still on the version the person was looking at, so a stale page can't approve the wrong thing.
 - Permission rules are all in `src/access.ts`. `clientBundle()` in `src/data.ts` removes everything internal before a client page is built.
 - File storage is only touched in `src/storage.ts`, so files can move to another provider later.
+
+## Finance (owner only)
+
+Quotes, invoices, receipts, credit notes, retainers and payment tracking, in place of Zoho Invoice. It isn't full accounting: no bank matching, supplier bills, or profit and loss.
+
+- Every route sits behind `requireOwner` in `src/routes/finance.tsx`. Other roles get "Not found". Finance figures are never joined into studio or client pages.
+- Amounts are whole laari or cents. All sums are in `src/finance/money.ts`.
+- A draft gets its number when it's issued. From then on, database triggers in migration 0010 refuse any change to it. Mistakes are voided or credited, and stay in the records.
+- Quotes start at KS-0016, after the last one in Zoho (KS-2026-0015).
+- GST is off until it's turned on in Finance settings. Then invoices become tax invoices. Have an accountant check them against MIRA's rules first.
+- PDFs are made by `src/finance/pdf-writer.ts`, which is small enough for the free plan's processing limit. It prints Latin letters only, so Thaana is refused when you save.
+- A cron job at 8 AM Maldives time drafts retainer invoices and emails the owner about overdue ones.
+- Holding final files sets `projects.release_hold`. The team only sees "Release pending".
 
 | Role | Can do |
 | --- | --- |
@@ -40,7 +53,7 @@ Client > project (or retainer cycle) > deliverable > versions. A deliverable goe
 
 ## Preview deploy
 
-`npm run deploy:preview`, then `npx wrangler d1 execute kaotive-portal --remote --file scripts/demo-seed.sql`. Demo accounts (`team@`, `partner@`, `reviewer@`, `freelancer@` and `client@example.com`) see their login code on screen, so anyone with the address can get in. Uploads there are capped at 50 MB a file and 1 GB in total. Never set `PREVIEW_CODES` on the real portal.
+`npm run deploy:preview`, then `npx wrangler d1 execute kaotive-portal --remote --file scripts/demo-seed.sql`. Demo accounts (`team@`, `partner@`, `reviewer@`, `freelancer@` and `client@example.com`) see their login code on screen, so anyone with the address can get in. Uploads there are capped at 50 MB a file and 1 GB in total. Never set `PREVIEW_CODES` on the real portal, and never put real finance details on the preview.
 
 ## Editing onboarding questions
 

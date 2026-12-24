@@ -168,7 +168,7 @@ clients.get('/:id', async (c) => {
       <main id="main">
         <div class="head">
           <div class="crumbs"><a href="/clients">Clients</a></div>
-          <Title>{client.name}</Title>
+          <div class="head-row"><Title>{client.name}</Title>{c.get('user')!.role === 'owner' && <a class="btn ghost" href={`/finance/clients/${id}`}>Finance</a>}</div>
           <div class="row"><span class={`pill ${client.stage}`}>{STAGE_NAME[client.stage]}</span><span class="small muted">{VARIANT_LABEL[client.onboarding]}</span></div>
         </div>
         {(saved || err) && (
