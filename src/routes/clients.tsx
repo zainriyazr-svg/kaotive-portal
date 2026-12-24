@@ -1,13 +1,15 @@
 import { Hono } from 'hono'
 import type { AppEnv } from '../types'
-import { Layout } from '../layout'
-import { requireTeam, normEmail } from '../auth'
+import { Layout, Title } from '../layout'
+import { requireStudio, normEmail } from '../auth'
 import { newId } from '../crypto'
 import { sectionsFor, VARIANT_LABEL, type Variant } from '../onboarding'
+import { pick, str } from '../util'
 
 const MAX_REVIEWERS = 2
 const VARIANTS: Variant[] = ['standard', 'light', 'international']
 const STAGES = ['onboarding', 'active', 'paused', 'completed'] as const
+const STAGE_NAME: Record<string, string> = { onboarding: 'Onboarding', active: 'Active', paused: 'Paused', completed: 'Completed' }
 const PLATFORMS = ['facebook', 'instagram', 'tiktok', 'meta_ads', 'google_business', 'youtube', 'linkedin', 'website', 'other'] as const
 const PLATFORM_LABEL: Record<string, string> = {
   facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok', meta_ads: 'Meta ad account',
@@ -21,18 +23,11 @@ const ONB_LABEL: Record<string, string> = { not_started: 'Not started', in_progr
 
 type ClientRow = {
   id: string; name: string; contact_name: string | null; phone: string | null; country: string | null
-  onboarding: Variant; stage: string; notes: string | null; created_at: number
-}
-
-const pick = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
-  allowed.includes(String(v) as T) ? (String(v) as T) : fallback
-const str = (v: unknown) => {
-  const s = String(v ?? '').trim()
-  return s === '' ? null : s.slice(0, 2000)
+  onboarding: Variant; stage: string; notes: string | null; review_required: number; created_at: number
 }
 
 export const clients = new Hono<AppEnv>()
-clients.use('*', requireTeam)
+clients.use('*', requireStudio)
 
 // ---------- List ----------
 clients.get('/', async (c) => {
@@ -44,28 +39,24 @@ clients.get('/', async (c) => {
   ).all<{ id: string; name: string; onboarding: Variant; stage: string; onb_status: string; reviewers: number }>()
 
   return c.html(
-    <Layout title="Clients" user={c.get('user')}>
-      <main class="wide">
-        <div class="row">
-          <h1>Clients</h1>
-          <a class="btn" href="/clients/new">+ New client</a>
-        </div>
+    <Layout title="Clients" user={c.get('user')} at="/clients">
+      <main id="main">
+        <div class="head"><div class="head-row"><Title>Clients</Title><a class="btn" href="/clients/new">New client</a></div></div>
         {results.length === 0 ? (
-          <div class="card">No clients yet. Add your first one once they've agreed on WhatsApp.</div>
+          <div class="empty"><p>No clients yet. Add your first one once they've agreed on WhatsApp.</p></div>
         ) : (
-          <table style="margin-top:16px">
-            <thead><tr><th>Client</th><th>Stage</th><th>Onboarding</th><th>Logins</th></tr></thead>
-            <tbody>
-              {results.map((r) => (
-                <tr>
-                  <td><a href={`/clients/${r.id}`}><strong>{r.name}</strong></a><div class="help" style="margin:0">{VARIANT_LABEL[r.onboarding]}</div></td>
-                  <td><span class={`pill ${r.stage}`}>{r.stage}</span></td>
-                  <td><span class={`pill ${r.onb_status}`}>{ONB_LABEL[r.onb_status]}</span></td>
-                  <td>{r.reviewers}/{MAX_REVIEWERS}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ul class="list">
+            {results.map((r) => (
+              <li>
+                <div class="item">
+                  <div><a class="title" href={`/clients/${r.id}`}>{r.name}</a><div class="small muted">{VARIANT_LABEL[r.onboarding]}</div></div>
+                  <div class="small muted hide-s">Onboarding {ONB_LABEL[r.onb_status].toLowerCase()}</div>
+                  <div class="small muted nums hide-s">{r.reviewers} of {MAX_REVIEWERS} logins</div>
+                  <div class="end"><span class={`pill ${r.stage}`}>{STAGE_NAME[r.stage]}</span></div>
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
       </main>
     </Layout>,
@@ -76,25 +67,26 @@ clients.get('/', async (c) => {
 const NewClientForm = (props: { error?: string; values?: Record<string, string> }) => {
   const v = props.values ?? {}
   return (
-    <form method="post" action="/clients">
-      {props.error && <div class="error">{props.error}</div>}
-      <div class="card">
+    <form method="post" action="/clients" class="stack">
+      {props.error && <div class="error" role="alert">{props.error}</div>}
+      <div class="card fields">
         <h2>Business</h2>
-        <label for="name">Business or brand name <span class="req">*</span></label>
-        <input id="name" name="name" required value={v.name} />
+        <div><label for="name">Business or brand name <span class="req">*</span></label><input id="name" name="name" required value={v.name} /></div>
         <div class="grid2">
           <div><label for="contact_name">Contact person</label><input id="contact_name" name="contact_name" value={v.contact_name} /></div>
-          <div><label for="phone">WhatsApp number</label><input id="phone" name="phone" value={v.phone} /></div>
+          <div><label for="phone">WhatsApp number</label><input id="phone" name="phone" type="tel" value={v.phone} placeholder="+960" /></div>
         </div>
-        <label for="onboarding">Onboarding type</label>
-        <select id="onboarding" name="onboarding">
-          {VARIANTS.map((x) => <option value={x} selected={v.onboarding === x}>{VARIANT_LABEL[x]}</option>)}
-        </select>
-        <p class="help" style="margin-top:6px">Light is a short form for small projects. International adds time zone, currency and billing details.</p>
+        <div>
+          <label for="onboarding">Onboarding type</label>
+          <select id="onboarding" name="onboarding">
+            {VARIANTS.map((x) => <option value={x} selected={v.onboarding === x}>{VARIANT_LABEL[x]}</option>)}
+          </select>
+          <p class="help">Light is a short form for small projects. International adds time zone, currency and billing details.</p>
+        </div>
       </div>
-      <div class="card">
+      <div class="card fields">
         <h2>Client logins</h2>
-        <p class="muted">Up to 2 people who review and approve work. They log in with an email code. You can add them later too.</p>
+        <p class="help">Up to 2 people who review and approve work. Leave this empty for one-off clients, who can use a secure link instead.</p>
         {[1, 2].map((n) => (
           <div class="grid2">
             <div><label for={`r${n}_name`}>Reviewer {n} name</label><input id={`r${n}_name`} name={`r${n}_name`} value={v[`r${n}_name`]} /></div>
@@ -102,22 +94,21 @@ const NewClientForm = (props: { error?: string; values?: Record<string, string> 
           </div>
         ))}
       </div>
-      <button type="submit">Create client</button>
+      <button class="btn" type="submit" style="align-self:flex-start">Create client</button>
     </form>
   )
 }
 
-clients.get('/new', (c) =>
-  c.html(
-    <Layout title="New client" user={c.get('user')}>
-      <main class="wide" style="max-width:640px">
-        <p><a href="/clients">← Clients</a></p>
-        <h1>New client</h1>
-        <NewClientForm />
-      </main>
-    </Layout>,
-  ),
+const NewPage = (props: { user: AppEnv['Variables']['user']; error?: string; values?: Record<string, string> }) => (
+  <Layout title="New client" user={props.user} at="/clients">
+    <main id="main" class="narrow">
+      <div class="head"><div class="crumbs"><a href="/clients">Clients</a></div><Title>New client</Title></div>
+      <NewClientForm error={props.error} values={props.values} />
+    </main>
+  </Layout>
 )
+
+clients.get('/new', (c) => c.html(<NewPage user={c.get('user')} />))
 
 clients.post('/', async (c) => {
   const f = (await c.req.parseBody()) as Record<string, string>
@@ -127,17 +118,7 @@ clients.post('/', async (c) => {
     .filter((r) => r.email)
     .map((r) => ({ name: r.name ?? r.email!.split('@')[0], email: normEmail(r.email!) }))
 
-  const fail = (error: string) =>
-    c.html(
-      <Layout title="New client" user={c.get('user')}>
-        <main class="wide" style="max-width:640px">
-          <p><a href="/clients">← Clients</a></p>
-          <h1>New client</h1>
-          <NewClientForm error={error} values={f} />
-        </main>
-      </Layout>,
-      400,
-    )
+  const fail = (error: string) => c.html(<NewPage user={c.get('user')} error={error} values={f} />, 400)
 
   if (!name) return fail('Business name is required.')
   if (reviewers.length === 2 && reviewers[0].email === reviewers[1].email) return fail('The two reviewers need different emails.')
@@ -164,11 +145,17 @@ clients.get('/:id', async (c) => {
   const id = c.req.param('id')
   const client = await c.env.DB.prepare('SELECT * FROM clients WHERE id = ?').bind(id).first<ClientRow>()
   if (!client) return c.notFound()
-  const [rev, soc, onb] = await c.env.DB.batch([
+  const [rev, soc, onb, pro] = await c.env.DB.batch([
     c.env.DB.prepare('SELECT id, name, email, last_login FROM users WHERE client_id = ? ORDER BY created_at').bind(id),
     c.env.DB.prepare('SELECT * FROM social_accounts WHERE client_id = ? ORDER BY created_at').bind(id),
     c.env.DB.prepare('SELECT answers, status, submitted_at FROM onboarding WHERE client_id = ?').bind(id),
+    c.env.DB.prepare(
+      `SELECT p.id, p.name, p.kind, p.status,
+         (SELECT COUNT(*) FROM deliverables d WHERE d.project_id = p.id AND d.cancelled_at IS NULL AND d.stage != 'delivered') AS open
+       FROM projects p WHERE p.client_id = ? ORDER BY p.status, p.created_at DESC`,
+    ).bind(id),
   ])
+  const projects = pro.results as { id: string; name: string; kind: string; status: string; open: number }[]
   const reviewers = rev.results as { id: string; name: string; email: string; last_login: number | null }[]
   const socials = soc.results as { id: string; platform: string; handle: string | null; url: string | null; access: string; notes: string | null }[]
   const o = (onb.results[0] as { answers: string; status: string; submitted_at: number | null } | undefined) ?? { answers: '{}', status: 'not_started', submitted_at: null }
@@ -177,115 +164,147 @@ clients.get('/:id', async (c) => {
   const err = c.req.query('error')
 
   return c.html(
-    <Layout title={client.name} user={c.get('user')}>
-      <main class="wide">
-        <p><a href="/clients">← Clients</a></p>
-        <div class="row">
-          <div>
-            <h1>{client.name}</h1>
-            <p class="muted">{VARIANT_LABEL[client.onboarding]} · <span class={`pill ${client.stage}`}>{client.stage}</span></p>
-          </div>
+    <Layout title={client.name} user={c.get('user')} at="/clients">
+      <main id="main">
+        <div class="head">
+          <div class="crumbs"><a href="/clients">Clients</a></div>
+          <Title>{client.name}</Title>
+          <div class="row"><span class={`pill ${client.stage}`}>{STAGE_NAME[client.stage]}</span><span class="small muted">{VARIANT_LABEL[client.onboarding]}</span></div>
         </div>
-        {saved && <div class="notice">{saved === 'created' ? 'Client created.' : 'Saved.'}</div>}
-        {err && <div class="error">{err}</div>}
+        {(saved || err) && (
+          <div class="stack" style="margin-bottom:24px">
+            {saved && <div class="notice" role="status">{saved === 'created' ? 'Client created. Add their first project below.' : 'Saved.'}</div>}
+            {err && <div class="error" role="alert">{err}</div>}
+          </div>
+        )}
 
-        <div class="grid2">
-          <form method="post" action={`/clients/${id}`} class="card">
-            <h2>Details</h2>
-            <label for="name">Business name</label><input id="name" name="name" required value={client.name} />
-            <label for="contact_name">Contact person</label><input id="contact_name" name="contact_name" value={client.contact_name ?? ''} />
-            <label for="phone">WhatsApp</label><input id="phone" name="phone" value={client.phone ?? ''} />
-            <div class="grid2">
-              <div>
-                <label for="stage">Stage</label>
-                <select id="stage" name="stage">{STAGES.map((s) => <option value={s} selected={client.stage === s}>{s}</option>)}</select>
-              </div>
-              <div>
-                <label for="onboarding">Onboarding type</label>
-                <select id="onboarding" name="onboarding">{VARIANTS.map((x) => <option value={x} selected={client.onboarding === x}>{VARIANT_LABEL[x]}</option>)}</select>
-              </div>
-            </div>
-            <label for="notes">Internal notes (team only)</label>
-            <textarea id="notes" name="notes">{client.notes ?? ''}</textarea>
-            <button type="submit">Save details</button>
-          </form>
-
-          <div>
-            <div class="card">
-              <h2>Client logins ({reviewers.length}/{MAX_REVIEWERS})</h2>
-              {reviewers.length === 0 && <p class="muted">No logins yet.</p>}
-              {reviewers.map((r) => (
-                <div class="row" style="padding:8px 0;border-bottom:1px solid var(--line)">
-                  <div><strong>{r.name}</strong><div class="help" style="margin:0">{r.email} · {r.last_login ? 'has logged in' : 'never logged in'}</div></div>
-                  <form method="post" action={`/clients/${id}/reviewers/${r.id}/remove`} class="inline"><button type="submit">Remove</button></form>
+        <div class="split">
+          <div class="stack wide">
+            <section>
+              <div class="section-head"><h2>Projects</h2></div>
+              {projects.length > 0 && (
+                <ul class="list">
+                  {projects.map((p) => (
+                    <li>
+                      <div class="item people">
+                        <div><a class="title" href={`/p/${p.id}`}>{p.name}</a><div class="small muted">{p.kind === 'retainer' ? 'Retainer cycle' : 'Project'}</div></div>
+                        <span class="small muted nums">{p.open} open</span>
+                        <span class={`pill ${p.status}`}>{p.status === 'active' ? 'Active' : 'Completed'}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <form method="post" action="/p" class="card fields" style="margin-top:16px">
+                <h3>Add a project</h3>
+                <input type="hidden" name="client_id" value={id} />
+                <div><label for="pname">Name</label><input id="pname" name="name" required maxlength={120} placeholder="January retainer" /></div>
+                <div class="grid2">
+                  <div><label for="kind">Type</label><select id="kind" name="kind"><option value="project">Project</option><option value="retainer">Retainer cycle</option></select></div>
+                  <div><label for="pdue">Due date</label><input id="pdue" name="due_on" type="date" /></div>
                 </div>
-              ))}
+                <button class="btn ghost" type="submit">Add project</button>
+              </form>
+            </section>
+
+            <section>
+              <div class="section-head"><h2>Social and ad accounts</h2></div>
+              <div class="card">
+                <p class="help">Records only. Never store passwords here: use Meta partner access, or Bitwarden for shared passwords.</p>
+                {socials.length > 0 && (
+                  <ul class="files">
+                    {socials.map((s) => (
+                      <li style="flex-wrap:wrap">
+                        <span class="name" style="min-width:160px">
+                          {PLATFORM_LABEL[s.platform]}<br />
+                          <span class="small muted">{s.url ? <a href={s.url} target="_blank" rel="noopener noreferrer">{s.handle ?? s.url}</a> : s.handle}{s.notes && ` · ${s.notes}`}</span>
+                        </span>
+                        <form method="post" action={`/clients/${id}/socials/${s.id}`} class="row" style="flex-wrap:nowrap">
+                          <select name="access" aria-label={`${PLATFORM_LABEL[s.platform]} access`} style="width:auto">{ACCESS.map((a) => <option value={a} selected={s.access === a}>{ACCESS_LABEL[a]}</option>)}</select>
+                          <button class="btn ghost small" type="submit">Save</button>
+                        </form>
+                        <form method="post" action={`/clients/${id}/socials/${s.id}/remove`}><button class="btn quiet small" type="submit" aria-label={`Remove ${PLATFORM_LABEL[s.platform]}`}>Remove</button></form>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <details>
+                  <summary>Add an account</summary>
+                  <form method="post" action={`/clients/${id}/socials`} class="fields">
+                    <div class="grid2">
+                      <div><label for="platform">Platform</label><select id="platform" name="platform">{PLATFORMS.map((p) => <option value={p}>{PLATFORM_LABEL[p]}</option>)}</select></div>
+                      <div><label for="handle">Handle, page name or ad account ID</label><input id="handle" name="handle" /></div>
+                      <div><label for="url">Link</label><input id="url" name="url" type="url" placeholder="https://" /></div>
+                      <div><label for="snotes">Notes</label><input id="snotes" name="notes" /></div>
+                    </div>
+                    <button type="submit" class="btn ghost">Add account</button>
+                  </form>
+                </details>
+              </div>
+            </section>
+
+            <section>
+              <div class="section-head"><h2>Onboarding answers</h2></div>
+              {Object.keys(answers).length === 0 ? <div class="empty"><p>Nothing filled in yet.</p></div> : (
+                <div class="card">
+                  {sectionsFor(client.onboarding).filter((s) => s.questions.some((q) => answers[q.id])).map((s) => (
+                    <div>
+                      <h3>{s.title}</h3>
+                      <dl class="answers">{s.questions.filter((q) => answers[q.id]).map((q) => (<><dt>{q.label}</dt><dd>{answers[q.id]}</dd></>))}</dl>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          <aside class="stack">
+            <div class="card">
+              <div class="row between"><h3>Client logins</h3><span class="small muted nums">{reviewers.length} of {MAX_REVIEWERS}</span></div>
+              {reviewers.length === 0 && <p class="small muted">No logins yet. One-off clients can use a secure link instead.</p>}
+              {reviewers.length > 0 && (
+                <ul class="files">
+                  {reviewers.map((r) => (
+                    <li>
+                      <span class="name">{r.name}<br /><span class="small muted">{r.email} · {r.last_login ? 'has logged in' : 'never logged in'}</span></span>
+                      <form method="post" action={`/clients/${id}/reviewers/${r.id}/remove`}><button class="btn quiet small" type="submit" aria-label={`Remove ${r.name}`}>Remove</button></form>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {reviewers.length < MAX_REVIEWERS && (
-                <form method="post" action={`/clients/${id}/reviewers`}>
-                  <div class="grid2">
+                <details>
+                  <summary>Add a login</summary>
+                  <form method="post" action={`/clients/${id}/reviewers`} class="fields">
                     <div><label for="rname">Name</label><input id="rname" name="name" /></div>
                     <div><label for="remail">Email</label><input id="remail" name="email" type="email" required /></div>
-                  </div>
-                  <button type="submit" class="secondary">Add login</button>
-                </form>
+                    <button type="submit" class="btn ghost block">Add login</button>
+                  </form>
+                </details>
               )}
             </div>
 
             <div class="card">
-              <h2>Onboarding</h2>
-              <p><span class={`pill ${o.status}`}>{ONB_LABEL[o.status]}</span>
-                {o.submitted_at && <span class="muted"> on {new Date(o.submitted_at * 1000).toLocaleDateString('en-GB')}</span>}</p>
+              <h3>Onboarding</h3>
+              <div class="row"><span class={`pill ${o.status}`}>{ONB_LABEL[o.status]}</span>
+                {o.submitted_at && <span class="small muted">{new Date(o.submitted_at * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</span>}</div>
               {o.status === 'submitted' && (
-                <form method="post" action={`/clients/${id}/onboarding/reopen`} class="inline"><button type="submit">Reopen so the client can edit</button></form>
+                <form method="post" action={`/clients/${id}/onboarding/reopen`}><button class="btn ghost block" type="submit">Reopen so the client can edit</button></form>
               )}
             </div>
-          </div>
-        </div>
 
-        <div class="card">
-          <h2>Social and ad accounts</h2>
-          <p class="muted">Records only. Never store passwords here: use Meta partner access, or Bitwarden for shared passwords.</p>
-          {socials.length > 0 && (
-            <table>
-              <thead><tr><th>Platform</th><th>Account</th><th>Access</th><th></th></tr></thead>
-              <tbody>
-                {socials.map((s) => (
-                  <tr>
-                    <td>{PLATFORM_LABEL[s.platform]}</td>
-                    <td>{s.url ? <a href={s.url} target="_blank" rel="noopener noreferrer">{s.handle ?? s.url}</a> : s.handle}{s.notes && <div class="help" style="margin:0">{s.notes}</div>}</td>
-                    <td>
-                      <form method="post" action={`/clients/${id}/socials/${s.id}`} class="inline" style="display:flex;gap:6px">
-                        <select name="access" style="padding:6px 8px;font-size:14px">{ACCESS.map((a) => <option value={a} selected={s.access === a}>{ACCESS_LABEL[a]}</option>)}</select>
-                        <button type="submit">Save</button>
-                      </form>
-                    </td>
-                    <td><form method="post" action={`/clients/${id}/socials/${s.id}/remove`} class="inline"><button type="submit">Remove</button></form></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          <form method="post" action={`/clients/${id}/socials`}>
-            <div class="grid2">
-              <div><label for="platform">Platform</label><select id="platform" name="platform">{PLATFORMS.map((p) => <option value={p}>{PLATFORM_LABEL[p]}</option>)}</select></div>
-              <div><label for="handle">Handle, page name or ad account ID</label><input id="handle" name="handle" /></div>
-              <div><label for="url">Link</label><input id="url" name="url" type="url" /></div>
-              <div><label for="snotes">Notes</label><input id="snotes" name="notes" /></div>
-            </div>
-            <button type="submit" class="secondary">Add account</button>
-          </form>
-        </div>
-
-        <div class="card">
-          <h2>Onboarding answers</h2>
-          {Object.keys(answers).length === 0 ? <p class="muted">Nothing filled in yet.</p> : (
-            sectionsFor(client.onboarding).filter((s) => s.questions.some((q) => answers[q.id])).map((s) => (
-              <div style="margin-top:12px">
-                <strong>{s.title}</strong>
-                <dl>{s.questions.filter((q) => answers[q.id]).map((q) => (<><dt>{q.label}</dt><dd>{answers[q.id]}</dd></>))}</dl>
-              </div>
-            ))
-          )}
+            <form method="post" action={`/clients/${id}`} class="card fields">
+              <h3>Details</h3>
+              <div><label for="name">Business name</label><input id="name" name="name" required value={client.name} /></div>
+              <div><label for="contact_name">Contact person</label><input id="contact_name" name="contact_name" value={client.contact_name ?? ''} /></div>
+              <div><label for="phone">WhatsApp</label><input id="phone" name="phone" type="tel" value={client.phone ?? ''} /></div>
+              <div><label for="stage">Stage</label><select id="stage" name="stage">{STAGES.map((s) => <option value={s} selected={client.stage === s}>{STAGE_NAME[s]}</option>)}</select></div>
+              <div><label for="onboarding">Onboarding type</label><select id="onboarding" name="onboarding">{VARIANTS.map((x) => <option value={x} selected={client.onboarding === x}>{VARIANT_LABEL[x]}</option>)}</select></div>
+              <label class="check"><input type="checkbox" name="review_required" value="1" checked={!!client.review_required} /><span>This client approves work before it's delivered</span></label>
+              <div><label for="notes">Internal notes (team only)</label><textarea id="notes" name="notes">{client.notes ?? ''}</textarea></div>
+              <button class="btn block" type="submit">Save details</button>
+            </form>
+          </aside>
         </div>
       </main>
     </Layout>,
@@ -297,8 +316,8 @@ clients.post('/:id', async (c) => {
   const f = (await c.req.parseBody()) as Record<string, string>
   const name = str(f.name)
   if (!name) return c.redirect(`/clients/${id}?error=${encodeURIComponent('Business name is required.')}`)
-  await c.env.DB.prepare('UPDATE clients SET name = ?, contact_name = ?, phone = ?, stage = ?, onboarding = ?, notes = ? WHERE id = ?')
-    .bind(name, str(f.contact_name), str(f.phone), pick(f.stage, STAGES, 'onboarding'), pick(f.onboarding, VARIANTS, 'standard'), str(f.notes), id)
+  await c.env.DB.prepare('UPDATE clients SET name = ?, contact_name = ?, phone = ?, stage = ?, onboarding = ?, notes = ?, review_required = ? WHERE id = ?')
+    .bind(name, str(f.contact_name), str(f.phone), pick(f.stage, STAGES, 'onboarding'), pick(f.onboarding, VARIANTS, 'standard'), str(f.notes), f.review_required === '1' ? 1 : 0, id)
     .run()
   return c.redirect(`/clients/${id}?saved=1`)
 })

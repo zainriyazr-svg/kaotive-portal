@@ -1,8 +1,10 @@
 export type Env = {
   DB: D1Database
   FILES: R2Bucket
-  APP_NAME: string
-  APP_URL: string
+  /** Where the team works, e.g. https://studio.kaotive.com */
+  STUDIO_URL: string
+  /** Where clients work, e.g. https://portal.kaotive.com */
+  PORTAL_URL: string
   EMAIL_FROM: string
   EMAIL_PROVIDER: 'log' | 'resend'
   RESEND_API_KEY?: string
@@ -10,12 +12,97 @@ export type Env = {
   PREVIEW_CODES?: string
 }
 
+export type Role = 'owner' | 'team' | 'reviewer' | 'freelancer' | 'client'
+
 export type User = {
   id: string
   email: string
   name: string
-  role: 'owner' | 'team' | 'client'
+  role: Role
   client_id: string | null
 }
 
 export type AppEnv = { Bindings: Env; Variables: { user: User | null } }
+
+export type Stage = 'todo' | 'in_progress' | 'internal_review' | 'client_review' | 'approved' | 'delivered'
+
+export type Deliverable = {
+  id: string
+  project_id: string
+  title: string
+  type: string
+  brief: string | null
+  stage: Stage
+  hold: 'blocked' | 'on_hold' | null
+  hold_reason: string | null
+  cancelled_at: number | null
+  cancel_reason: string | null
+  assignee_id: string | null
+  external_name: string | null
+  due_on: string | null
+  current_version_id: string | null
+  created_by: string | null
+  created_at: number
+  updated_at: number
+  delivered_at: number | null
+  // joined
+  project_name: string
+  client_id: string
+  client_name: string
+  client_phone: string | null
+  review_required: number
+  assignee_name: string | null
+}
+
+export type Version = {
+  id: string
+  deliverable_id: string
+  number: number
+  caption: string | null
+  link_url: string | null
+  created_by: string | null
+  created_at: number
+  submitted_at: number | null
+  published_at: number | null
+  published_by: string | null
+}
+
+export type FileRow = {
+  id: string
+  deliverable_id: string
+  version_id: string | null
+  category: 'review' | 'working' | 'final'
+  name: string
+  mime: string
+  size: number
+  storage_key: string
+  upload_id: string | null
+  status: 'uploading' | 'ready'
+  uploaded_by: string | null
+  created_at: number
+  released_at: number | null
+}
+
+export type Comment = {
+  id: string
+  version_id: string | null
+  visibility: 'internal' | 'client'
+  author_id: string | null
+  author_name: string
+  body: string
+  created_at: number
+}
+
+export type Decision = {
+  id: string
+  version_id: string
+  decision: 'approved' | 'changes' | 'exempt'
+  source: 'portal' | 'link' | 'external' | 'studio'
+  by_name: string
+  note: string | null
+  channel: string | null
+  evidence: string | null
+  decided_on: string | null
+  recorded_by: string | null
+  created_at: number
+}
