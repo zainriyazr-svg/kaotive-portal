@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { AppEnv, Deliverable, FileRow, User, Version } from '../types'
 import { requireUser } from '../auth'
-import { canDeleteFile, canSeeFile, canWork, isStudio } from '../access'
+import { canDeleteFile, canHelp, canSeeFile, canWork, isStudio } from '../access'
 import { getDeliverable, logEvent, openDraft } from '../data'
 import { newId } from '../crypto'
 import { finishUpload, MAX_FILE, mimeFor, PART_SIZE, putPart, removeFile, serveFile, startUpload } from '../storage'
@@ -34,8 +34,9 @@ files.get('/:id', async (c) => {
 })
 
 // ---------- Upload: start, send parts, finish ----------
+const mayUpload = (u: User, d: Deliverable, category: string) => (category === 'working' ? canHelp(u, d) : canWork(u, d))
 const uploadable = (u: User, x: { f: FileRow; d: Deliverable }) =>
-  canWork(u, x.d) && x.f.status === 'uploading' && x.f.uploaded_by === u.id
+  mayUpload(u, x.d, x.f.category) && x.f.status === 'uploading' && x.f.uploaded_by === u.id
 
 const LATE = 'This version was submitted while the file was uploading.'
 async function discard(env: AppEnv['Bindings'], f: FileRow, abort = false) {
@@ -48,9 +49,9 @@ files.post('/', async (c) => {
   if (!c.req.header('content-type')?.startsWith('application/json')) return c.json({ error: 'Bad request' }, 400)
   const b = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>)
   const d = await getDeliverable(c.env, String(b.deliverable ?? ''))
-  if (!d || !canWork(u, d)) return c.json({ error: 'Not found' }, 404)
-
   const category = pick(b.category, CATEGORIES, 'working')
+  if (!d || !mayUpload(u, d, category)) return c.json({ error: 'Not found' }, 404)
+
   const name = String(b.name ?? '').replace(/[\x00-\x1f/\\]/g, '_').trim().slice(0, 200)
   const size = Number(b.size)
   const preview = c.env.PREVIEW_CODES === 'true'

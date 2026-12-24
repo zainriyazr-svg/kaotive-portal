@@ -8,23 +8,10 @@ import { Layout, Title } from '../layout'
 import { Due, StagePill } from '../ui'
 import { notify } from '../notify'
 import { getDeliverable } from '../data'
-import { addDays, pick, str, today, TYPES, ymd } from '../util'
+import { pick, str, TYPES, ymd } from '../util'
 
-// ---------- Studio home: the work queue ----------
-const open = (d: Deliverable) => d.stage !== 'approved' && d.stage !== 'delivered'
-
-type View = { id: string; label: string; match: (d: Deliverable, u: User) => boolean; stat?: 'alert' | 'plain' }
-const VIEWS: View[] = [
-  { id: 'overdue', label: 'Overdue', stat: 'alert', match: (d) => open(d) && !!d.due_on && d.due_on < today() },
-  { id: 'week', label: 'Due in 7 days', stat: 'plain', match: (d) => open(d) && !!d.due_on && d.due_on >= today() && d.due_on <= addDays(today(), 7) },
-  { id: 'review', label: 'Internal review', stat: 'plain', match: (d) => d.stage === 'internal_review' },
-  { id: 'client', label: 'Waiting on client', stat: 'plain', match: (d) => d.stage === 'client_review' },
-  { id: 'unassigned', label: 'Unassigned', stat: 'plain', match: (d) => open(d) && !d.assignee_id && !d.external_name },
-  { id: 'all', label: 'All open work', match: (d) => d.stage !== 'delivered' },
-  { id: 'mine', label: 'Mine', match: (d, u) => d.stage !== 'delivered' && d.assignee_id === u.id },
-  { id: 'approved', label: 'Ready to deliver', match: (d) => d.stage === 'approved' },
-  { id: 'held', label: 'On hold', match: (d) => !!d.hold && open(d) },
-]
+// ---------- Rows ----------
+export const isOpen = (d: Deliverable) => d.stage !== 'approved' && d.stage !== 'delivered'
 
 export const DeliverableRows = (props: { rows: Deliverable[]; user: User; showClient?: boolean }) => (
   <ul class="list">
@@ -37,7 +24,7 @@ export const DeliverableRows = (props: { rows: Deliverable[]; user: User; showCl
           </div>
           <div class="small soft">
             {d.assignee_name ?? d.external_name ?? (
-              isStudio(props.user) && !d.cancelled_at && open(d) ? (
+              isStudio(props.user) && !d.cancelled_at && isOpen(d) ? (
                 <form method="post" action={`/d/${d.id}/take`}><button class="btn ghost small" type="submit">Assign to me</button></form>
               ) : <span class="muted">Unassigned</span>
             )}
@@ -49,57 +36,6 @@ export const DeliverableRows = (props: { rows: Deliverable[]; user: User; showCl
     ))}
   </ul>
 )
-
-export async function studioHome(env: AppEnv['Bindings'], user: User, viewId: string | undefined) {
-  const mine = user.role === 'freelancer'
-  const all = await listDeliverables(
-    env,
-    `d.cancelled_at IS NULL AND d.stage != 'delivered' ${mine ? 'AND d.assignee_id = ?' : ''}`,
-    mine ? [user.id] : [],
-  )
-  const view = VIEWS.find((v) => v.id === viewId) ?? VIEWS.find((v) => v.id === 'all')!
-  const rows = all.filter((d) => view.match(d, user))
-  const n = (v: View) => all.filter((d) => v.match(d, user)).length
-  return (
-    <Layout title="Work" user={user} at="/">
-      <main id="main">
-        <div class="head">
-          <p class="eyebrow">{new Date(`${today()}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })}</p>
-          <div class="head-row">
-            <Title>{mine ? 'Your work' : 'Work'}</Title>
-            {isStudio(user) && <a class="btn" href="/d/new">New deliverable</a>}
-          </div>
-        </div>
-        {!mine && (
-          <nav class="stats" aria-label="Work that needs attention">
-            {VIEWS.filter((v) => v.stat).map((v) => {
-              const count = n(v)
-              return (
-                <a class={`stat ${count === 0 ? 'zero' : v.stat}`} href={`/?view=${v.id}`} aria-current={view.id === v.id ? 'true' : undefined}>
-                  <span class="small muted">{v.label}</span><b>{count}</b>
-                </a>
-              )
-            })}
-          </nav>
-        )}
-        <div class="section-head">
-          <h2>{mine ? 'Assigned to you' : view.label}</h2>
-          {!mine && (
-            <nav class="versions" aria-label="Filter">
-              {VIEWS.filter((v) => !v.stat).map((v) => <a href={v.id === 'all' ? '/' : `/?view=${v.id}`} aria-current={view.id === v.id ? 'true' : undefined}>{v.label}</a>)}
-            </nav>
-          )}
-        </div>
-        {rows.length ? <DeliverableRows rows={rows} user={user} showClient /> : (
-          <div class="empty">
-            <p>{all.length === 0 && isStudio(user) ? 'No work yet. Add a client, then a project, then the first deliverable.' : 'Nothing here right now.'}</p>
-            {all.length === 0 && isStudio(user) && <a class="btn ghost" href="/clients">Go to clients</a>}
-          </div>
-        )}
-      </main>
-    </Layout>
-  )
-}
 
 // ---------- Projects ----------
 type Project = { id: string; client_id: string; name: string; kind: string; status: string; due_on: string | null; client_name: string }
@@ -179,7 +115,32 @@ export const assigneeOptions = (env: AppEnv['Bindings']) =>
   env.DB.prepare("SELECT id, name, role FROM users WHERE active = 1 AND role IN ('owner','team','freelancer') ORDER BY role = 'freelancer', name")
     .all<{ id: string; name: string; role: string }>().then((r) => r.results)
 
-export const DetailFields = (props: { d?: Partial<Deliverable>; people: { id: string; name: string; role: string }[] }) => {
+type People = { id: string; name: string; role: string }[]
+
+/** Who does it: someone with a login, or just a name. `id` keeps labels apart when a page has two of these. */
+export const PersonFields = (props: { value: { assignee_id?: string | null; external_name?: string | null }; people: People; id?: string }) => {
+  const { value, people, id = '' } = props
+  return (
+    <div class="grid2">
+      <div>
+        <label for={`${id}assignee_id`}>Assigned to</label>
+        <select id={`${id}assignee_id`} name="assignee_id">
+          <option value="">Nobody yet</option>
+          {people.map((p) => <option value={p.id} selected={value.assignee_id === p.id}>{p.name}{p.role === 'freelancer' ? ' (freelancer)' : ''}</option>)}
+        </select>
+      </div>
+      <div><label for={`${id}external_name`}>Or someone without a login</label><input id={`${id}external_name`} name="external_name" maxlength={80} value={value.external_name ?? ''} /></div>
+    </div>
+  )
+}
+
+/** An assignee must be a real, active person on the Kaotive side. */
+export async function readPerson(env: AppEnv['Bindings'], f: Record<string, unknown>) {
+  const assignee_id = (await assigneeOptions(env)).find((p) => p.id === f.assignee_id)?.id ?? null
+  return { assignee_id, external_name: assignee_id ? null : str(f.external_name, 80) }
+}
+
+export const DetailFields = (props: { d?: Partial<Deliverable>; people: People }) => {
   const d = props.d ?? {}
   return (
     <>
@@ -189,31 +150,19 @@ export const DetailFields = (props: { d?: Partial<Deliverable>; people: { id: st
         <div><label for="due_on">Due date</label><input id="due_on" name="due_on" type="date" value={d.due_on ?? ''} /></div>
       </div>
       <div><label for="brief">Brief (team only)</label><textarea id="brief" name="brief" maxlength={5000}>{d.brief ?? ''}</textarea></div>
-      <div class="grid2">
-        <div>
-          <label for="assignee_id">Assigned to</label>
-          <select id="assignee_id" name="assignee_id">
-            <option value="">Nobody yet</option>
-            {props.people.map((p) => <option value={p.id} selected={d.assignee_id === p.id}>{p.name}{p.role === 'freelancer' ? ' (freelancer)' : ''}</option>)}
-          </select>
-        </div>
-        <div><label for="external_name">Or someone without a login</label><input id="external_name" name="external_name" maxlength={80} value={d.external_name ?? ''} /></div>
-      </div>
+      <PersonFields value={d} people={props.people} />
     </>
   )
 }
 
-/** Reads the shared fields. An assignee must be a real, active person on the Kaotive side. */
+/** Reads the shared fields. */
 export async function readDetails(env: AppEnv['Bindings'], f: Record<string, unknown>) {
-  const people = await assigneeOptions(env)
-  const assignee = people.find((p) => p.id === f.assignee_id)?.id ?? null
   return {
     title: str(f.title, 160),
     type: pick(f.type, Object.keys(TYPES), 'other'),
     brief: str(f.brief, 5000),
     due_on: ymd(f.due_on),
-    assignee_id: assignee,
-    external_name: assignee ? null : str(f.external_name, 80),
+    ...(await readPerson(env, f)),
   }
 }
 

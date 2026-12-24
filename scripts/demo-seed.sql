@@ -22,3 +22,9 @@ INSERT OR IGNORE INTO deliverables (id, project_id, title, type, brief, stage, a
   ('d_demo_3', 'p_demo_cafe', 'New Year story set', 'story', NULL, 'todo', NULL, NULL, date('now', '+6 days')),
   ('d_demo_4', 'p_demo_shop', 'Logo refinement', 'branding', NULL, 'todo', 'u_demo_partner', NULL, date('now', '+12 days')),
   ('d_demo_5', 'p_demo_shop', 'Hang tag design', 'print', NULL, 'todo', NULL, 'Ibrahim', date('now', '+20 days'));
+INSERT OR IGNORE INTO tasks (id, deliverable_id, title, note, assignee_id, external_name, due_on, done_at) VALUES
+  ('t_demo_1', 'd_demo_1', 'Write the caption', 'Short and warm. Mention 5pm.', 'u_demo_partner', NULL, date('now'), NULL),
+  ('t_demo_2', 'd_demo_1', 'Pick the hero photo', NULL, 'u_demo_team', NULL, date('now', '-1 day'), unixepoch()),
+  ('t_demo_3', 'd_demo_1', 'Resize for stories', NULL, NULL, NULL, date('now', '+2 days'), NULL),
+  ('t_demo_4', 'd_demo_4', 'Vector clean-up', NULL, 'u_demo_freelancer', NULL, date('now', '+8 days'), NULL),
+  ('t_demo_5', NULL, 'Update the studio showreel', NULL, 'u_demo_team', NULL, date('now', '-1 day'), NULL);
