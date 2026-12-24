@@ -5,7 +5,9 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
+    "deploy:preview": "wrangler deploy --var PREVIEW_CODES:true --var STUDIO_URL:https://kaotive-portal.kaotive-portal.workers.dev --var PORTAL_URL:https://kaotive-portal.kaotive-portal.workers.dev",
     "typecheck": "tsc -p .",
+    "test": "node --test test/flow.test.mjs",
     "db:migrate:local": "wrangler d1 migrations apply kaotive-portal --local",
     "db:migrate:remote": "wrangler d1 migrations apply kaotive-portal --remote"
   },

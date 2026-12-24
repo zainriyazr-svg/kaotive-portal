@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { AppEnv } from '../types'
-import { Layout } from '../layout'
+import { Layout, Title } from '../layout'
 import { requireUser } from '../auth'
 import { newId } from '../crypto'
 import { questionsFor, sectionsFor, type Question, type Variant } from '../onboarding'
@@ -44,28 +44,30 @@ const Page = (props: { c: any; s: State; error?: string; saved?: boolean }) => {
   const { s } = props
   const locked = s.status === 'submitted'
   return (
-    <Layout title="Onboarding" user={props.c.get('user')}>
-      <main class="wide" style="max-width:640px">
-        <h1>Welcome to Kaotive</h1>
-        <p class="muted">
-          {locked
-            ? "Thanks! We've got your answers. If something changes, message us on WhatsApp and we'll reopen this form."
-            : 'Tell us about your business so we can get started. You can save and come back any time. Fields marked * are required.'}
-        </p>
-        {props.error && <div class="error">{props.error}</div>}
-        {props.saved && <div class="notice">Saved. You can come back and finish later.</div>}
-        <form method="post" action="/onboarding">
+    <Layout title="About you" user={props.c.get('user')} at="/onboarding">
+      <main id="main" class="narrow">
+        <div class="head">
+          <Title>{locked ? 'Your answers' : 'Welcome to Kaotive'}</Title>
+          <p class="lead">
+            {locked
+              ? "Thanks! We've got your answers. If something changes, message us on WhatsApp and we'll reopen this form."
+              : 'Tell us about your business so we can get started. You can save and come back any time. Fields marked * are required.'}
+          </p>
+        </div>
+        <form method="post" action="/onboarding" class="stack">
+          {props.error && <div class="error" role="alert">{props.error}</div>}
+          {props.saved && <div class="notice" role="status">Saved. You can come back and finish later.</div>}
           {sectionsFor(s.variant).map((sec) => (
-            <div class="card">
+            <section class="card fields">
               <h2>{sec.title}</h2>
-              {sec.intro && <p class="muted">{sec.intro}</p>}
+              {sec.intro && <p class="help">{sec.intro}</p>}
               {sec.questions.map((q) => <Field q={q} value={s.answers[q.id] ?? ''} locked={locked} />)}
-            </div>
+            </section>
           ))}
           {!locked && (
-            <div class="actions">
-              <button type="submit" name="action" value="save" class="secondary">Save for later</button>
-              <button type="submit" name="action" value="submit">Submit</button>
+            <div class="row">
+              <button class="btn" type="submit" name="action" value="submit">Submit</button>
+              <button class="btn ghost" type="submit" name="action" value="save">Save for later</button>
             </div>
           )}
         </form>

@@ -3,6 +3,8 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import type { AppEnv, Env, User } from './types'
 import { randomToken, sha256, sixDigitCode, timingSafeEqual } from './crypto'
 import { sendEmail } from './email'
+import { isInternal, isStudio } from './access'
+import { now } from './util'
 
 const CODE_TTL = 10 * 60          // 10 minutes
 const RESEND_WAIT = 60            // 1 code per minute per email
@@ -10,7 +12,6 @@ const MAX_ATTEMPTS = 5
 const SESSION_TTL = 30 * 24 * 3600 // 30 days
 export const COOKIE = 'kp_session'
 
-const now = () => Math.floor(Date.now() / 1000)
 export const normEmail = (e: string) => e.trim().toLowerCase()
 
 /** Sends a code if the email belongs to an active user. Always returns silently so
@@ -38,7 +39,7 @@ export async function requestCode(env: Env, rawEmail: string): Promise<string | 
 
   await sendEmail(env, {
     to: email,
-    subject: `${code} is your ${env.APP_NAME} code`,
+    subject: `${code} is your Kaotive code`,
     text: `Hi ${user.name},\n\nYour login code is ${code}. It expires in 10 minutes.\n\nIf you didn't ask for this, you can ignore this email.`,
     html: `<p>Hi ${escapeHtml(user.name)},</p><p>Your login code is</p><p style="font-size:28px;font-weight:700;letter-spacing:4px">${code}</p><p>It expires in 10 minutes. If you didn't ask for this, you can ignore this email.</p>`,
   })
@@ -102,15 +103,35 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next()
 }
 
+/** Sends people to log in, then back to the page they wanted. */
+function toLogin(c: Context<AppEnv>) {
+  const url = new URL(c.req.url)
+  const next = c.req.method === 'GET' && url.pathname !== '/' ? `?next=${encodeURIComponent(url.pathname)}` : ''
+  return c.redirect(`/login${next}`)
+}
+
 export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
-  if (!c.get('user')) return c.redirect('/login')
+  if (!c.get('user')) return toLogin(c)
   await next()
 }
 
-export const requireTeam: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const u = c.get('user')
-  if (!u) return c.redirect('/login')
-  if (u.role === 'client') return c.text('Not found', 404)
+/** Owner and team only. */
+export const requireStudio: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (!c.get('user')) return toLogin(c)
+  if (!isStudio(c.get('user'))) return c.notFound()
+  await next()
+}
+
+/** Anyone on the Kaotive side. */
+export const requireInternal: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (!c.get('user')) return toLogin(c)
+  if (!isInternal(c.get('user'))) return c.notFound()
+  await next()
+}
+
+export const requireOwner: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (!c.get('user')) return toLogin(c)
+  if (c.get('user')!.role !== 'owner') return c.notFound()
   await next()
 }
 

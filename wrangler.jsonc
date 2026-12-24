@@ -6,8 +6,9 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
   "vars": {
-    "APP_NAME": "Kaotive Portal",
-    "APP_URL": "https://portal.kaotive.com",
+    // One app, two addresses. Email and WhatsApp links use these.
+    "STUDIO_URL": "https://studio.kaotive.com",
+    "PORTAL_URL": "https://portal.kaotive.com",
     "EMAIL_FROM": "Kaotive <portal@kaotive.com>",
     // "log" prints login codes to the console (local dev only).
     // "resend" uses Resend's free plan (needs RESEND_API_KEY secret).
@@ -17,11 +18,17 @@
     {
       "binding": "DB",
       "database_name": "kaotive-portal",
-      // Filled in after `wrangler d1 create kaotive-portal`
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "41f4e220-b6e7-4437-9be4-f0b018788798",
       "migrations_dir": "migrations"
     }
   ],
+  // Fonts, styles and the small browser script. Client files are never in here.
+  "assets": { "directory": "public" },
+  // Turn on once kaotive.com's DNS is on Cloudflare (see README):
+  // "routes": [
+  //   { "pattern": "studio.kaotive.com", "custom_domain": true },
+  //   { "pattern": "portal.kaotive.com", "custom_domain": true }
+  // ],
   "r2_buckets": [
     { "binding": "FILES", "bucket_name": "kaotive-portal-files" }
   ]
