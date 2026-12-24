@@ -336,6 +336,19 @@ test('tasks: who can see and do what', async () => {
   assert.equal(id('TASKOPEN'), undefined)
 })
 
+test('board: one column per stage, for the studio and the reviewer only', async () => {
+  const d = await make('BOARDCARD', { assignee_id: 'team' })
+  const page = await P.team.page('/board')
+  for (const s of ['BOARDCARD', 'Brief', 'Internal review', 'Client review', 'Approved']) assert.ok(page.includes(s), s)
+  assert.ok((await P.team.page('/board?show=mine')).includes('BOARDCARD'))
+  assert.ok(!(await P.owner.page('/board?show=mine')).includes('BOARDCARD'))
+  assert.ok((await P.team.page('/board?client=ca')).includes('BOARDCARD'))
+  assert.ok((await P.rev.page('/board')).includes('BOARDCARD'))
+  for (const who of ['free', 'a', 'b']) assert.equal(await P[who].status('/board'), 404, who)
+  await P.team.post(`/d/${d}/cancel`, { reason: 'Stopped' })
+  assert.ok(!(await P.team.page('/board')).includes('BOARDCARD'))
+})
+
 test('cancelled work and removed people lose access', async () => {
   const d = await make('Dropped', { assignee_id: 'free' })
   assert.equal(await P.a.status(`/d/${d}`), 200)

@@ -5,7 +5,8 @@ import { isStudio } from '../access'
 import { listDeliverables, logEvent } from '../data'
 import { newId } from '../crypto'
 import { Layout, Title } from '../layout'
-import { Due, StagePill } from '../ui'
+import { Icon } from '../icons'
+import { Chip, Due, Person, StagePill, TypeTile } from '../ui'
 import { notify } from '../notify'
 import { getDeliverable } from '../data'
 import { pick, str, TYPES, ymd } from '../util'
@@ -17,19 +18,20 @@ export const DeliverableRows = (props: { rows: Deliverable[]; user: User; showCl
   <ul class="list">
     {props.rows.map((d) => (
       <li>
-        <div class="item">
-          <div>
+        <div class="wk">
+          <div class="lead"><TypeTile type={d.type} /></div>
+          <div class="main">
             <a class="title" href={`/d/${d.id}`}>{d.title}</a>
             <div class="small muted">{props.showClient ? `${d.client_name} · ${d.project_name}` : TYPES[d.type] ?? 'Other'}</div>
           </div>
-          <div class="small soft">
-            {d.assignee_name ?? d.external_name ?? (
-              isStudio(props.user) && !d.cancelled_at && isOpen(d) ? (
-                <form method="post" action={`/d/${d.id}/take`}><button class="btn ghost small" type="submit">Assign to me</button></form>
-              ) : <span class="muted">Unassigned</span>
-            )}
+          <div class="meta">
+            <span class="owner small soft">
+              {!d.assignee_name && !d.external_name && isStudio(props.user) && !d.cancelled_at && isOpen(d)
+                ? <form method="post" action={`/d/${d.id}/take`}><button class="btn ghost small" type="submit" aria-label={`Assign to me: ${d.title}`}>Assign to me</button></form>
+                : <Person name={d.assignee_name ?? d.external_name} />}
+            </span>
+            <span class="when"><Due d={d} /></span>
           </div>
-          <div class="hide-s"><Due d={d} /></div>
           <div class="end"><StagePill d={d} /></div>
         </div>
       </li>
@@ -71,12 +73,12 @@ projects.get('/:id', async (c) => {
           <div class="crumbs">{isStudio(user) ? <><a href="/clients">Clients</a><a href={`/clients/${p.client_id}`}>{p.client_name}</a></> : <a href="/">Work</a>}</div>
           <div class="head-row">
             <Title>{p.name}</Title>
-            {isStudio(user) && <a class="btn" href={`/d/new?project=${p.id}`}>New deliverable</a>}
+            {isStudio(user) && <a class="btn" href={`/d/new?project=${p.id}`}><Icon name="plus" />New deliverable</a>}
           </div>
           <div class="row">
-            <span class="pill">{p.kind === 'retainer' ? 'Retainer' : 'Project'}</span>
-            {p.status === 'completed' && <span class="pill completed">Completed</span>}
-            {p.due_on && <span class="small muted">Due <Due d={{ due_on: p.due_on, stage: p.status === 'completed' ? 'delivered' : 'todo', cancelled_at: null }} /></span>}
+            <Chip icon="folder">{p.kind === 'retainer' ? 'Retainer' : 'Project'}</Chip>
+            {p.status === 'completed' && <Chip tone="green" icon="approved">Completed</Chip>}
+            {p.due_on && <span class="small muted"><Due d={{ due_on: p.due_on, stage: p.status === 'completed' ? 'delivered' : 'todo', cancelled_at: null }} /></span>}
           </div>
         </div>
         <div class="stack wide">

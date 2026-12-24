@@ -2,20 +2,18 @@ import type { Context } from 'hono'
 import type { AppEnv, Deliverable, FileRow, User } from '../types'
 import { clientBundle, listDeliverables, roundOf, type Bundle } from '../data'
 import { Layout, Title } from '../layout'
-import { Thread, VersionBody } from '../ui'
+import { Icon } from '../icons'
+import { Chip, STAGE_LOOK, Thread, TypeTile, VersionBody } from '../ui'
 import { previewKind } from '../storage'
 import { fmtSize, TYPES } from '../util'
 
 // Clients see three simple states. Internal stages, team dates and names stay on our side.
-export function clientStage(d: Deliverable): { label: string; pill: string } {
-  if (d.stage === 'client_review') return { label: 'Ready for you', pill: 'client_review' }
-  if (d.stage === 'approved') return { label: 'Approved', pill: 'approved' }
-  if (d.stage === 'delivered') return { label: 'Delivered', pill: 'delivered' }
-  return { label: 'In progress', pill: 'in_progress' }
-}
 const ClientPill = (props: { d: Deliverable }) => {
-  const s = clientStage(props.d)
-  return <span class={`pill ${s.pill}`}>{s.label}</span>
+  const { stage } = props.d
+  if (stage === 'client_review') return <Chip tone="yellow" icon="eye">Ready for you</Chip>
+  if (stage === 'approved') return <Chip {...STAGE_LOOK.approved}>Approved</Chip>
+  if (stage === 'delivered') return <Chip {...STAGE_LOOK.delivered}>Files ready</Chip>
+  return <Chip {...STAGE_LOOK.in_progress}>In progress</Chip>
 }
 
 // ---------- Home ----------
@@ -49,16 +47,16 @@ export async function clientHome(env: AppEnv['Bindings'], user: User) {
         <div class="stack wide">
           {ready.length > 0 && (
             <section>
-              <div class="section-head"><div class="row"><h2>Ready for you</h2><span class="count">{ready.length}</span></div></div>
+              <div class="section-head"><h2>Ready for you<span class="tally t-yellow">{ready.length}</span></h2></div>
               <div class="review-grid">
                 {ready.map((d) => {
                   const t = thumbs.get(d.id)
                   return (
                     <a class="card review" href={`/d/${d.id}`}>
                       <div class="thumb">
-                        {t && (previewKind(t.mime) === 'image' ? <img src={`/files/${t.id}`} alt="" /> : <video src={`/files/${t.id}#t=0.1`} preload="metadata" muted playsinline></video>)}
+                        {!t ? <TypeTile type={d.type} /> : (previewKind(t.mime) === 'image' ? <img src={`/files/${t.id}`} alt="" /> : <video src={`/files/${t.id}#t=0.1`} preload="metadata" muted playsinline></video>)}
                       </div>
-                      <div class="text"><span class="eyebrow">{TYPES[d.type]}</span><h3>{d.title}</h3><span class="small muted">{d.project_name}</span><span class="btn">Review</span></div>
+                      <div class="text"><h3>{d.title}</h3><span class="small muted">{TYPES[d.type]} · {d.project_name}</span><span class="btn">Review</span></div>
                     </a>
                   )
                 })}
@@ -66,7 +64,7 @@ export async function clientHome(env: AppEnv['Bindings'], user: User) {
             </section>
           )}
           {row?.status !== 'submitted' && (
-            <section class="card next">
+            <section class="card solid t-blue">
               <h2>{row?.status === 'in_progress' ? 'Finish telling us about you' : 'Tell us about your business'}</h2>
               <p class="soft">A few questions so we can get started. It takes about 10 minutes, and you can save as you go.</p>
               <a class="btn" href="/onboarding">{row?.status === 'in_progress' ? 'Continue' : 'Start'}</a>
@@ -86,10 +84,10 @@ const Rows = (props: { title: string; rows: Deliverable[] }) => (
     <ul class="list">
       {props.rows.map((d) => (
         <li>
-          <div class="item people">
-            <div><a class="title" href={`/d/${d.id}`}>{d.title}</a><div class="small muted">{TYPES[d.type]} · {d.project_name}</div></div>
-            <span></span>
-            <ClientPill d={d} />
+          <div class="wk simple">
+            <div class="lead"><TypeTile type={d.type} /></div>
+            <div class="main"><a class="title" href={`/d/${d.id}`}>{d.title}</a><div class="small muted">{TYPES[d.type]} · {d.project_name}</div></div>
+            <div class="end"><ClientPill d={d} /></div>
           </div>
         </li>
       ))}
@@ -123,7 +121,7 @@ export const ReviewView = (props: {
   return (
     <main id="main" class="narrow">
       <div class="head">
-        {props.crumb && <div class="crumbs"><a href="/">Home</a></div>}
+        {props.crumb && <div class="crumbs back"><a href="/">Home</a></div>}
         <Title>{d.title}</Title>
         <div class="row">{!props.replaced && <ClientPill d={d} />}<span class="small muted">{TYPES[d.type]} · {d.project_name}</span></div>
       </div>
@@ -134,11 +132,11 @@ export const ReviewView = (props: {
         {props.replaced && <div class="notice info">This round has been replaced. We'll send you a new link when the next one is ready.</div>}
 
         {released.length > 0 && (
-          <section class="card">
+          <section class="card next t-green">
             <h2>Your files</h2>
             <ul class="files">
               {released.map((f) => (
-                <li><span class="name">{f.name}<br /><span class="small muted nums">{fmtSize(f.size)}</span></span><a class="btn small" href={`${props.href(f)}?download=1`} aria-label={`Download ${f.name}`}>Download</a></li>
+                <li><span class="name">{f.name}<br /><span class="small muted nums">{fmtSize(f.size)}</span></span><a class="btn small" href={`${props.href(f)}?download=1`} aria-label={`Download ${f.name}`}><Icon name="download" size={16} />Download</a></li>
               ))}
             </ul>
           </section>
@@ -181,7 +179,7 @@ export const ReviewView = (props: {
           <>
             <div class="decide" role="group" aria-label="Your decision">
               <button class="btn ghost" type="button" data-open="dlg-changes">Request changes</button>
-              <button class="btn" type="button" data-open="dlg-approve">Approve</button>
+              <button class="btn yes" type="button" data-open="dlg-approve"><Icon name="check" />Approve</button>
             </div>
             <dialog id="dlg-approve" aria-labelledby="ha">
               <form method="post" action={`${path}/decide`}>
@@ -189,7 +187,7 @@ export const ReviewView = (props: {
                 <h2 id="ha">Approve {d.title}?</h2>
                 <p class="soft">We'll prepare the final files from {round(v.id).toLowerCase()} exactly as you see it.</p>
                 <div><label for="note_a">Anything to add? (optional)</label><textarea id="note_a" name="note" maxlength={5000}></textarea></div>
-                <div class="row"><button class="btn ghost" type="button" data-close>Not yet</button><button class="btn" type="submit">Approve</button></div>
+                <div class="row"><button class="btn ghost" type="button" data-close>Not yet</button><button class="btn yes" type="submit"><Icon name="check" />Approve</button></div>
               </form>
             </dialog>
             <dialog id="dlg-changes" aria-labelledby="hc">

@@ -1,11 +1,8 @@
 /* Finance, owner only. Loaded on finance pages on top of app.css. */
-.fin-tabs { margin-bottom: 32px; }
+.fin-tabs { margin-bottom: 28px !important; }
 .fin-stats { grid-template-columns: repeat(3, 1fr); } .fin-stats.two { grid-template-columns: repeat(2, 1fr); margin-bottom: 0; }
-.fin-stats .stat b { font-size: 25px; line-height: 1.2; display: flex; flex-direction: column; }
-.pill.fin-open { background: #14224d; color: #a3bbff; }
-.pill.fin-part { background: #392b09; color: #f8cf6a; }
-.pill.fin-overdue { background: #3a1519; color: #ffa3ab; }
-.pill.fin-paid { background: #14301d; color: #8fdca8; }
+.fin-stats { margin-bottom: 36px; }
+.fin-stats .stat b { font-size: 26px; line-height: 1.2; display: flex; flex-direction: column; }
 .item.fin { grid-template-columns: minmax(0, 1fr) 170px 150px 140px; }
 .fin-amount { text-align: right; font-weight: 600; white-space: nowrap; }
 .fin-amount .small { font-weight: 400; }
@@ -32,13 +29,12 @@
 .fin-total output { font-size: 25px; font-weight: 700; letter-spacing: -.02em; }
 .fin-pay { padding: 16px 0; }
 .fin-inline { flex-wrap: nowrap; } .fin-inline .btn { flex: none; }
-[hidden] { display: none !important; }
 
-@media (max-width: 1000px) { .fin-stats { grid-template-columns: repeat(3, 1fr); } }
-@media (max-width: 700px) {
-  .fin-tabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 -18px 28px; padding: 2px 18px; scrollbar-width: none; }
+@media (max-width: 760px) {
+  .studio main > .fin-tabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px 24px; padding: 2px 16px; scrollbar-width: none; }
   .fin-tabs a { white-space: nowrap; }
-  .fin-stats, .fin-stats.two { grid-template-columns: 1fr; }
+  .fin-stats, .fin-stats.two { grid-template-columns: 1fr 1fr; } .fin-stats .stat b { font-size: 21px; }
+  .fin-stats:not(.two) .stat:first-of-type { grid-column: 1 / -1; }
   .item.fin { grid-template-columns: minmax(0, 1fr) auto; }
   .item.fin .fin-amount { text-align: left; }
   .item.fin .end { justify-self: end; }

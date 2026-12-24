@@ -5,7 +5,8 @@ import { canDeleteFile, canHelp, canSeeFile, canSeeTask, canView, canWork, isStu
 import { getDeliverable, listTasks, loadBundle, logEvent, move, openDraft, roundOf, type Bundle } from '../data'
 import { newId, randomToken, sha256 } from '../crypto'
 import { Layout, Title } from '../layout'
-import { Due, HOLD_LABEL, StageBar, StagePill, Thread, VersionBody } from '../ui'
+import { Icon } from '../icons'
+import { Chip, Due, HOLD_LABEL, Person, STAGE_LOOK, StageBar, StagePill, Thread, VersionBody } from '../ui'
 import { notify } from '../notify'
 import { backTo, fmtSize, fmtTime, isHttpUrl, now, pick, str, today, TYPES, ymd } from '../util'
 import { isHeld } from '../finance/store'
@@ -90,11 +91,11 @@ deliverables.get('/:id', async (c) => {
             {user.role !== 'freelancer' && <a href={`/p/${d.project_id}`}>{d.project_name}</a>}
           </div>
           <div class="head-row"><Title>{d.title}</Title></div>
-          <div class="row">
+          <div class="row facts-row">
             <StagePill d={d} />
-            <span class="small muted">{TYPES[d.type]}</span>
-            <span class="small soft">{d.assignee_name ?? d.external_name ?? 'Unassigned'}</span>
+            <span class="small soft"><Person name={d.assignee_name ?? d.external_name} /></span>
             <Due d={d} />
+            <span class="small muted">{TYPES[d.type]}</span>
           </div>
         </div>
         <div class="stack" style="margin-bottom:32px">
@@ -130,8 +131,8 @@ deliverables.get('/:id', async (c) => {
 
             {(tasks.length > 0 || (studio && !d.cancelled_at)) && <TaskSection d={d} tasks={tasks} people={people} user={user} />}
 
-            <section>
-              <div class="section-head"><h2>Internal notes</h2><span class="pill">Team only</span></div>
+            <section class="card">
+              <div class="section-head"><h2>Internal notes</h2><Chip icon="lock">Team only</Chip></div>
               <div class="stack">
                 <Thread comments={b.comments.filter((m) => m.visibility === 'internal')} label={vLabel} empty="No notes yet. The client never sees this section." />
                 <CommentForm d={d} v={v} visibility="internal" label="Add an internal note" button="Add note" />
@@ -139,12 +140,12 @@ deliverables.get('/:id', async (c) => {
             </section>
 
             {(studio || b.versions.some((y) => y.published_at)) && (
-              <section>
-                <div class="section-head"><h2>Client feedback</h2><span class="pill in_progress">Client can see this</span></div>
+              <section class="card">
+                <div class="section-head"><h2>Client feedback</h2><Chip tone="yellow" icon="eye">Client can see this</Chip></div>
                 <div class="stack">
                   <Thread comments={b.comments.filter((m) => m.visibility === 'client')} decisions={b.decisions} label={vLabel} internal={studio} empty="Nothing from the client yet." />
                   {studio && b.versions.some((y) => y.published_at) && (
-                    <details><summary>Write to the client</summary><div class="card client"><CommentForm d={d} v={b.versions.find((y) => y.published_at)!} visibility="client" label="The client will see this and get an email" button="Send to client" /></div></details>
+                    <details><summary>Write to the client</summary><div><CommentForm d={d} v={b.versions.find((y) => y.published_at)!} visibility="client" label="The client will see this and get an email" button="Send to client" /></div></details>
                   )}
                 </div>
               </section>
@@ -221,7 +222,7 @@ const CommentForm = (props: { d: Deliverable; v: Version | null; visibility: 'in
 const DropZone = (props: { d: Deliverable; category: string; title: string; help: string }) => (
   <div>
     <div class="drop" data-upload={props.d.id} data-category={props.category}>
-      <strong>{props.title}</strong>{props.help}
+      <Icon name="upload" size={22} /><strong>{props.title}</strong>{props.help}
       <input type="file" multiple aria-label={props.title} />
     </div>
     <ul class="uploads"></ul>
@@ -351,8 +352,8 @@ const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest
   if (d.stage === 'todo' || d.stage === 'in_progress') {
     const asked = b.decisions.at(-1)
     return (
-      <div class="card next">
-        <p class="eyebrow">Next step</p>
+      <div class={`card next t-${STAGE_LOOK[d.stage].tone}`}>
+        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Next step</p>
         <h3>{asked?.decision === 'changes' && asked.version_id === v?.id ? `${asked.by_name} asked for changes` : v && !isLocked ? 'Finish the draft and submit it' : 'Upload a version'}</h3>
         {!d.assignee_id && !d.external_name && <form method="post" action={`${url}/take`}><button class="btn ghost block" type="submit">Assign to me</button></form>}
       </div>
@@ -361,10 +362,10 @@ const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest
   if (!v) return null
   if (d.stage === 'internal_review') {
     return (
-      <div class="card next">
-        <p class="eyebrow">Next step</p>
+      <div class={`card next t-${STAGE_LOOK[d.stage].tone}`}>
+        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Next step</p>
         <h3>Check v{v.number}, then send it to {d.client_name}</h3>
-        <form method="post" action={`${url}/send`}><Vid v={v} /><button class="btn block" type="submit">Send v{v.number} to client</button></form>
+        <form method="post" action={`${url}/send`}><Vid v={v} /><button class="btn block" type="submit"><Icon name="send" />Send v{v.number} to client</button></form>
         <details>
           <summary>Send back for changes</summary>
           <form method="post" action={`${url}/send-back`} class="fields">
@@ -379,8 +380,8 @@ const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest
   }
   if (d.stage === 'client_review') {
     return (
-      <div class="card next">
-        <p class="eyebrow">Waiting on client</p>
+      <div class={`card next t-${STAGE_LOOK[d.stage].tone}`}>
+        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Waiting on client</p>
         <h3>{d.client_name} is reviewing v{v.number}</h3>
         <div class="row">
           <a class="btn" href={`https://wa.me/${(d.client_phone ?? '').replace(/\D/g, '')}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer">Share on WhatsApp</a>
@@ -398,23 +399,23 @@ const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest
   if (d.stage === 'approved') {
     const own = b.files.filter((f) => f.version_id === v.id).length
     return (
-      <div class="card next">
-        <p class="eyebrow">Next step</p>
+      <div class={`card next t-${STAGE_LOOK[d.stage].tone}`}>
+        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Next step</p>
         <h3>Deliver the final files</h3>
         <p class="small soft">{last?.decision === 'exempt' ? `Approval of v${v.number} was not required.` : `${last?.by_name ?? 'The client'} approved v${v.number}.`}</p>
         {props.held ? <Pending /> : <form method="post" action={`${url}/deliver`} class="fields">
           <Vid v={v} />
           {own > 0 && <label class="check"><input type="checkbox" name="include_version" value="1" checked={props.finals.length === 0} /><span>Release the {own === 1 ? 'file' : `${own} files`} from v{v.number}</span></label>}
           <p class="help">{props.finals.length ? `Everything in Final files (${props.finals.length}) is released too.` : 'Or add clean exports under Final files first.'}</p>
-          <button class="btn block" type="submit">Deliver to client</button>
+          <button class="btn block" type="submit"><Icon name="delivered" />Deliver to client</button>
         </form>}
         <NewVersion />
       </div>
     )
   }
   return (
-    <div class="card">
-      <p class="eyebrow">Done</p>
+    <div class="card next t-green">
+      <p class="eyebrow"><Icon name="delivered" size={16} />Done</p>
       <h3>Delivered{d.delivered_at ? ` ${fmtTime(d.delivered_at)}` : ''}</h3>
       {props.finals.some((f) => !f.released_at) && (props.held ? <Pending /> :
         <form method="post" action={`${url}/deliver`}><Vid v={v} /><button class="btn block" type="submit">Release the new final files</button></form>

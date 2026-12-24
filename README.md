@@ -23,7 +23,24 @@ With `EMAIL_PROVIDER=log` (the default), login codes print in the terminal inste
 
 ## Dashboard and tasks
 
-The studio home shows deliverables and tasks together: your own work by due date, what needs checking or sending, what nobody has taken, and who has what. A task is an optional step inside a deliverable, or a studio job with no client. Clients never see tasks.
+The studio home shows deliverables and tasks together: your own work by due date, what needs checking or sending, what nobody has taken, and who has what. A task is an optional step inside a deliverable, or a studio job with no client. Clients never see tasks. `/board` shows open deliverables in one column per stage. Cards open the work instead of dragging, because moving a stage means doing its step (uploading, checking, approving).
+
+## Look
+
+Everything visual is in `public/app.css` (`finance.css` adds only what Finance needs), with icons in `src/icons.tsx`. The team gets a sidebar on a computer and a tab bar on a phone. Clients get one slim bar.
+
+Colour means status and nothing else. Use `Chip` from `src/ui.tsx` with one of its tones, so every status keeps its colour and icon:
+
+| Colour | Means |
+| --- | --- |
+| Blue | Being made |
+| Violet | With us to check |
+| Yellow | With the client, or waiting to be paid |
+| Green | Done, approved or paid |
+| Orange | On hold, or due soon |
+| Red | Blocked or late |
+
+People, clients and work types stay neutral. The dashboard tiles only light up when there is something in them.
 
 ## How work moves
 

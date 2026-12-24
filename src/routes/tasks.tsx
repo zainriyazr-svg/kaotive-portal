@@ -5,7 +5,8 @@ import { canSeeTask, canTickTask, isStudio } from '../access'
 import { getDeliverable, getTask, listTasks, logEvent } from '../data'
 import { newId } from '../crypto'
 import { Layout, Title } from '../layout'
-import { Due } from '../ui'
+import { Icon } from '../icons'
+import { Chip, Due, HoldChip, Person } from '../ui'
 import { notify } from '../notify'
 import { backTo, fmtTime, str, ymd } from '../util'
 import { assigneeOptions, PersonFields, readPerson } from './work'
@@ -16,10 +17,11 @@ export const TaskDue = (props: { t: Task }) => (
   <Due d={{ due_on: props.t.due_on, stage: props.t.done_at ? 'delivered' : 'todo', cancelled_at: props.t.cancelled_at }} />
 )
 
+/** A circle to tap when the task is done, and again to undo it. */
 export const TickButton = (props: { t: Task; back: string }) => (
   <form method="post" action={`/t/${props.t.id}/${props.t.done_at ? 'reopen' : 'done'}`}>
     <input type="hidden" name="back" value={props.back} />
-    <button class={`btn small ${props.t.done_at ? 'quiet' : 'ghost'}`} type="submit" aria-label={`${props.t.done_at ? 'Reopen' : 'Mark done'}: ${props.t.title}`}>{props.t.done_at ? 'Reopen' : 'Mark done'}</button>
+    <button class="tick" type="submit" title={props.t.done_at ? 'Reopen' : 'Mark done'} aria-label={`${props.t.done_at ? 'Reopen' : 'Mark done'}: ${props.t.title}`}><Icon name="check" size={16} /></button>
   </form>
 )
 
@@ -55,22 +57,21 @@ export const TaskSection = (props: { d: Deliverable; tasks: Task[]; people: Peop
           {tasks.map((t) => (
             <li>
               <div class={`wk ${t.done_at ? 'is-done' : ''}`}>
+                <div class="lead">{canTickTask(user, t) && !d.cancelled_at ? <TickButton t={t} back={back} /> : <span class="tick still"><Icon name="check" size={16} /></span>}</div>
                 <div class="main"><a class="title" href={`/t/${t.id}`}>{t.title}</a>{t.note && <div class="small muted clip">{t.note}</div>}</div>
                 <div class="meta">
-                  <span class="owner small soft">
-                    {t.assignee_name ?? t.external_name ?? (isStudio(user) && !t.done_at && !d.cancelled_at ? <TakeButton href={`/t/${t.id}`} title={t.title} back={back} /> : <span class="muted">Unassigned</span>)}
-                  </span>
+                  <span class="owner small soft"><Person name={t.assignee_name ?? t.external_name} /></span>
                   <span class="when"><TaskDue t={t} /></span>
                 </div>
-                <div class="end">{canTickTask(user, t) && !d.cancelled_at && <TickButton t={t} back={back} />}</div>
+                <div class="end">{!t.assignee_id && !t.external_name && isStudio(user) && !t.done_at && !d.cancelled_at && <TakeButton href={`/t/${t.id}`} title={t.title} back={back} />}</div>
               </div>
             </li>
           ))}
         </ul>
       ) : <p class="small muted">Optional. Split bigger work into steps, like copy, design and animation. The client never sees these.</p>}
       {isStudio(user) && !d.cancelled_at && (
-        <details style="margin-top:12px">
-          <summary>Add a task</summary>
+        <details class="adder">
+          <summary><Icon name="plus" />Add a task</summary>
           <form method="post" action="/t" class="card fields">
             <input type="hidden" name="deliverable_id" value={d.id} />
             <input type="hidden" name="back" value={back} />
@@ -162,8 +163,8 @@ tasks.get('/:id', async (c) => {
           <div class="crumbs"><a href="/">Work</a>{t.deliverable_id && <a href={`/d/${t.deliverable_id}`}>{t.deliverable_title}</a>}</div>
           <Title>{t.title}</Title>
           <div class="row">
-            <span class={`pill ${t.done_at ? 'approved' : ''}`}>{t.done_at ? 'Done' : 'Task'}</span>
-            <span class="small soft">{t.assignee_name ?? t.external_name ?? 'Unassigned'}</span>
+            {t.done_at ? <Chip tone="green" icon="approved">Done</Chip> : t.hold ? <HoldChip hold={t.hold} /> : <Chip icon="todo">Task to do</Chip>}
+            <span class="small soft"><Person name={t.assignee_name ?? t.external_name} /></span>
             <TaskDue t={t} />
             {t.client_name && <span class="small muted">{t.client_name}</span>}
           </div>
@@ -177,7 +178,7 @@ tasks.get('/:id', async (c) => {
             {canTickTask(user, t) && (
               <form method="post" action={`/t/${t.id}/${t.done_at ? 'reopen' : 'done'}`}>
                 <input type="hidden" name="back" value={t.done_at ? `/t/${t.id}` : '/'} />
-                <button class={`btn ${t.done_at ? 'ghost' : ''}`} type="submit">{t.done_at ? 'Reopen' : 'Mark done'}</button>
+                <button class={`btn ${t.done_at ? 'ghost' : ''}`} type="submit"><Icon name={t.done_at ? 'undo' : 'check'} />{t.done_at ? 'Reopen' : 'Mark done'}</button>
               </form>
             )}
             {studio && !t.done_at && !t.assignee_id && !t.external_name && (

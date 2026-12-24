@@ -1,8 +1,9 @@
 import type { AppEnv, Deliverable, Stage, Task, User } from '../types'
 import { canTickTask, isStudio } from '../access'
 import { getTask, listDeliverables } from '../data'
-import { Layout, Title } from '../layout'
-import { Due, HOLD_LABEL, StagePill } from '../ui'
+import { Avatar, Layout, Title } from '../layout'
+import { Icon, type IconName } from '../icons'
+import { Due, HoldChip, Person, StagePill, TypeTile, type Tone } from '../ui'
 import { addDays, fmtDay, now, today, TYPES } from '../util'
 import { openTasks, TakeButton, TickButton } from './tasks'
 
@@ -40,18 +41,19 @@ const late = (i: Item) => open(i) && !!i.due_on && i.due_on < today()
 const dueToday = (i: Item) => open(i) && i.due_on === today()
 const dueSoon = (i: Item) => open(i) && !!i.due_on && i.due_on > today() && i.due_on <= addDays(today(), 7)
 
-type View = { id: string; label: string; match: (i: Item, u: User) => boolean; tile?: boolean }
+type View = { id: string; label: string; match: (i: Item, u: User) => boolean; tile?: { tone: Tone; icon: IconName } }
 const VIEWS: View[] = [
-  { id: 'overdue', label: 'Overdue', tile: true, match: late },
-  { id: 'today', label: 'Due today', tile: true, match: dueToday },
-  { id: 'week', label: 'Next 7 days', tile: true, match: dueSoon },
-  { id: 'unassigned', label: 'Unassigned', tile: true, match: (i) => open(i) && !i.key },
-  { id: 'review', label: 'Internal review', tile: true, match: (i) => i.stage === 'internal_review' },
-  { id: 'client', label: 'Waiting on client', tile: true, match: (i) => i.stage === 'client_review' },
-  { id: 'held', label: 'Blocked or on hold', tile: true, match: (i) => open(i) && !!i.hold },
-  { id: 'all', label: 'All open work', match: () => true },
-  { id: 'mine', label: 'Mine', match: (i, u) => i.key === u.id },
+  // The four that decide what happens today get a big tile. It only lights up when there is something in it.
+  { id: 'overdue', label: 'Overdue', tile: { tone: 'red', icon: 'late' }, match: late },
+  { id: 'today', label: 'Due today', tile: { tone: 'blue', icon: 'calendar' }, match: dueToday },
+  { id: 'review', label: 'Internal review', tile: { tone: 'violet', icon: 'check_work' }, match: (i) => i.stage === 'internal_review' },
+  { id: 'client', label: 'Waiting on client', tile: { tone: 'yellow', icon: 'send' }, match: (i) => i.stage === 'client_review' },
+  { id: 'week', label: 'Next 7 days', match: dueSoon },
+  { id: 'unassigned', label: 'Unassigned', match: (i) => open(i) && !i.key },
+  { id: 'held', label: 'Blocked or on hold', match: (i) => open(i) && !!i.hold },
   { id: 'approved', label: 'Ready to deliver', match: (i) => i.stage === 'approved' },
+  { id: 'mine', label: 'Mine', match: (i, u) => i.key === u.id },
+  { id: 'all', label: 'All open work', match: () => true },
 ]
 
 const byDue = (a: Item, b: Item) => (a.due_on ?? '9999').localeCompare(b.due_on ?? '9999')
@@ -65,19 +67,13 @@ const Row = (props: RowOptions & { i: Item }) => {
   return (
     <li>
       <div class="wk">
+        <div class="lead">{i.d ? <TypeTile type={i.d.type} /> : canTickTask(user, i.t!) ? <TickButton t={i.t!} back={back} /> : <span class="tick still"><Icon name="check" size={16} /></span>}</div>
         <div class="main"><a class="title" href={i.href}>{i.title}</a><div class="small muted">{i.sub}</div></div>
         <div class="meta">
-          {!props.hideWho && !props.take && <span class="owner small soft">{i.who ?? (take || <span class="muted">Unassigned</span>)}</span>}
+          {!props.hideWho && !props.take && <span class="owner small soft"><Person name={i.who} /></span>}
           <span class="when"><Due d={{ due_on: i.due_on, stage: i.stage, cancelled_at: null }} /></span>
         </div>
-        <div class="end">
-          {props.take ? take : i.d ? <StagePill d={i.d} /> : (
-            <>
-              {i.hold && <span class={`pill ${i.hold}`}>{HOLD_LABEL[i.hold]}</span>}
-              {canTickTask(user, i.t!) ? <TickButton t={i.t!} back={back} /> : <span class="pill">Task</span>}
-            </>
-          )}
-        </div>
+        <div class="end">{take && (props.take || i.t) ? take : i.d ? <StagePill d={i.d} /> : i.hold && <HoldChip hold={i.hold} />}</div>
       </div>
     </li>
   )
@@ -100,7 +96,7 @@ const Mine = (props: RowOptions & { items: Item[] }) => {
     <div class="groups">
       {groups.filter(([, items]) => items.length > 0).map(([label, items]) => (
         <div>
-          <h3 class={`eyebrow ${label === 'Overdue' ? 'late' : ''}`}>{label}</h3>
+          <h3 class={`group-h ${label === 'Overdue' ? 'late' : ''}`}>{label}<span class="tally">{items.length}</span></h3>
           <Rows {...props} items={items} />
         </div>
       ))}
@@ -111,7 +107,7 @@ const Mine = (props: RowOptions & { items: Item[] }) => {
 const Section = (props: { title: string; items: Item[] } & RowOptions) =>
   props.items.length === 0 ? null : (
     <section>
-      <div class="section-head"><h2>{props.title}</h2><span class="small muted nums">{props.items.length}</span></div>
+      <div class="section-head"><h2>{props.title}<span class="tally">{props.items.length}</span></h2></div>
       <Rows {...props} />
     </section>
   )
@@ -131,12 +127,13 @@ const WhoHasWhat = (props: { items: Item[]; people: { id: string; name: string }
       <ul class="list plain">
         {rows.map((r) => (
           <li>
-            <div class="person">
-              <div class="row between">
+            <div class="person has-av">
+              <Avatar name={r.name} />
+              <div>
                 <a class="title" href={`/?who=${encodeURIComponent(r.key)}`}>{r.name}{r.key === props.user.id ? ' (you)' : ''}</a>
-                <span class="small nums">{r.late > 0 && <span class="late">{r.late} overdue, </span>}<span class="soft">{r.all.length} open</span></span>
+                <p class="small muted">{r.next ? `Next: ${r.next.title}${r.next.due_on ? `, ${fmtDay(r.next.due_on)}` : ''}` : r.all.length ? 'Everything is on hold' : 'Nothing assigned'}</p>
               </div>
-              <p class="small muted">{r.next ? `Next: ${r.next.title}${r.next.due_on ? `, ${fmtDay(r.next.due_on)}` : ''}` : r.all.length ? 'Everything is on hold' : 'Nothing assigned'}</p>
+              <div class="load small nums"><span class="soft">{r.all.length} open</span>{r.late > 0 && <span class="late">{r.late} overdue</span>}</div>
             </div>
           </li>
         ))}
@@ -151,7 +148,7 @@ const ago = (ts: number) => {
 }
 const WaitingOnClients = (props: { items: Item[] }) => props.items.length === 0 ? null : (
   <section class="card">
-    <h2>Waiting on clients</h2>
+    <h2>Waiting on clients<span class="tally">{props.items.length}</span></h2>
     <ul class="list plain">
       {[...props.items].sort((a, b) => (a.d!.sent_at ?? 0) - (b.d!.sent_at ?? 0)).map((i) => (
         <li><div class="person"><a class="title" href={i.href}>{i.title}</a><p class="small muted">{join(i.d!.client_name, i.d!.sent_at !== null && ago(i.d!.sent_at))}</p></div></li>
@@ -175,7 +172,8 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
   const all = [...ds.map(fromDeliverable), ...ts.map(fromTask)].sort(byDue)
   const whoName = !freelancer && q.who ? all.find((i) => i.key === q.who)?.who ?? people.find((p) => p.id === q.who)?.name : undefined
   // Reviewers have no work of their own, so they start on the full list.
-  const view = whoName ? undefined : VIEWS.find((v) => v.id === q.view) ?? (user.role === 'reviewer' ? VIEWS.find((v) => v.id === 'all') : undefined)
+  const everything = VIEWS.find((v) => v.id === 'all')
+  const view = whoName ? undefined : VIEWS.find((v) => v.id === q.view) ?? (user.role === 'reviewer' ? everything : undefined)
   const back = whoName ? `/?who=${encodeURIComponent(q.who!)}` : view ? `/?view=${view.id}` : '/'
   const row = { user, back }
   const mine = all.filter((i) => i.key === user.id)
@@ -183,11 +181,7 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
   const Flat = (p: { title: string; items: Item[] }) => (
     <>
       <div class="section-head">
-        <h2>{p.title}</h2>
-        <nav class="versions" aria-label="Filter">
-          {studio && <a href="/">Dashboard</a>}
-          {VIEWS.filter((v) => !v.tile && (studio || v.id === 'all')).map((v) => <a href={`/?view=${v.id}`} aria-current={view?.id === v.id ? 'true' : undefined}>{v.label}</a>)}
-        </nav>
+        <h2>{p.title}<span class="tally">{p.items.length}</span></h2>
       </div>
       {p.items.length ? <Rows {...row} items={p.items} hideWho={!!whoName} /> : <div class="empty"><p>Nothing here right now.</p></div>}
     </>
@@ -200,7 +194,7 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
           <p class="eyebrow">{new Date(`${today()}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })}</p>
           <div class="head-row">
             <Title>{freelancer ? 'Your work' : 'Work'}</Title>
-            {studio && <div class="row"><a class="btn ghost" href="/t/new">New task</a><a class="btn" href="/d/new">New deliverable</a></div>}
+            {!freelancer && <a class="btn ghost" href="/board"><Icon name="board" />See the board</a>}
           </div>
         </div>
         {(q.error || SAVED[q.done ?? ''] || ticked?.done_at) && (
@@ -210,23 +204,31 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
             {ticked?.done_at && canTickTask(user, ticked) && (
               <div class="notice undo" role="status">
                 <span>Done: {ticked.title}</span>
-                <form method="post" action={`/t/${ticked.id}/reopen`}><input type="hidden" name="back" value={back} /><button class="btn ghost small" type="submit">Undo</button></form>
+                <form method="post" action={`/t/${ticked.id}/reopen`}><input type="hidden" name="back" value={back} /><button class="btn ghost small" type="submit"><Icon name="undo" size={16} />Undo</button></form>
               </div>
             )}
           </div>
         )}
 
         {!freelancer && (
-          <nav class="stats tiles" aria-label="Work that needs attention">
-            {VIEWS.filter((v) => v.tile).map((v) => {
-              const count = all.filter((i) => v.match(i, user)).length
-              return (
-                <a class={`stat ${count === 0 ? 'zero' : v.id === 'overdue' ? 'alert' : ''}`} href={`/?view=${v.id}`} aria-current={view?.id === v.id ? 'true' : undefined}>
-                  <span class="small muted">{v.label}</span><b>{count}</b>
-                </a>
-              )
-            })}
-          </nav>
+          <>
+            <nav class="stats" aria-label="Work that needs attention">
+              {VIEWS.filter((v) => v.tile).map((v) => {
+                const count = all.filter((i) => v.match(i, user)).length
+                return (
+                  <a class={`stat t-${v.tile!.tone} ${count ? 'on' : ''}`} href={`/?view=${v.id}`} aria-current={view?.id === v.id ? 'true' : undefined}>
+                    <Icon name={v.tile!.icon} size={22} /><b>{count}</b><span>{v.label}</span><Icon name="go" size={20} />
+                  </a>
+                )
+              })}
+            </nav>
+            <nav class="versions quick" aria-label="More lists">
+              <a href="/" aria-current={!whoName && (studio ? !view : view === everything) ? 'true' : undefined}>{studio ? 'Dashboard' : 'All open work'}</a>
+              {VIEWS.filter((v) => !v.tile && (studio || (v.id !== 'mine' && v.id !== 'all'))).map((v) => (
+                <a href={`/?view=${v.id}`} aria-current={view?.id === v.id ? 'true' : undefined}>{v.label}<span class="tally">{all.filter((i) => v.match(i, user)).length}</span></a>
+              ))}
+            </nav>
+          </>
         )}
 
         {freelancer ? (
@@ -241,10 +243,10 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
             <a class="btn ghost" href="/clients">Go to clients</a>
           </div>
         ) : (
-          <div class="split board">
+          <div class="split">
             <div class="stack wide">
               <section>
-                <div class="section-head"><h2>Yours</h2><a class="small soft" href="/?view=all">All open work</a></div>
+                <div class="section-head"><h2>Yours</h2></div>
                 {mine.some(making) ? <Mine {...row} items={mine.filter(making)} hideWho /> : <div class="empty"><p>You're clear. Pick something up below when you're ready.</p></div>}
               </section>
               <Section {...row} title="Check and send" items={all.filter((i) => i.stage === 'internal_review' || i.stage === 'approved')} />

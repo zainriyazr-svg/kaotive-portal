@@ -125,6 +125,16 @@ for (const zone of document.querySelectorAll('[data-upload]')) {
   })
 }
 
+// ---------- Search a list that is already on the page ----------
+for (const box of document.querySelectorAll('[data-filter]')) {
+  const rows = [...document.getElementById(box.dataset.filter).children]
+  box.addEventListener('input', () => {
+    const q = box.value.trim().toLowerCase()
+    for (const r of rows) r.hidden = !r.textContent.toLowerCase().includes(q)
+    tell(`${rows.filter((r) => !r.hidden).length} shown`)
+  })
+}
+
 // ---------- Dialogs, copy, double-click protection ----------
 document.addEventListener('click', async (e) => {
   const open = e.target.closest('[data-open]')

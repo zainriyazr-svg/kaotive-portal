@@ -11,6 +11,7 @@ import { clients } from './routes/clients'
 import { onboarding } from './routes/onboarding'
 import { newDeliverable, projects } from './routes/work'
 import { studioHome } from './routes/home'
+import { board } from './routes/board'
 import { tasks } from './routes/tasks'
 import { deliverables } from './routes/deliverable'
 import { clientHome } from './routes/client'
@@ -141,6 +142,7 @@ app.get('/', requireUser, async (c) => {
   const user = c.get('user')!
   return c.html(user.role === 'client' ? await clientHome(c.env, user) : await studioHome(c.env, user, c.req.query()))
 })
+app.route('/board', board)
 app.route('/clients', clients)
 app.route('/onboarding', onboarding)
 app.route('/p', projects)
