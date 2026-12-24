@@ -1,14 +1,15 @@
 import { Hono, type Context } from 'hono'
 import type { AppEnv, Deliverable, FileRow, User, Version } from '../types'
 import { requireStudio, requireUser } from '../auth'
-import { canDeleteFile, canSeeFile, canView, canWork, isStudio } from '../access'
-import { getDeliverable, loadBundle, logEvent, move, openDraft, roundOf, type Bundle } from '../data'
+import { canDeleteFile, canHelp, canSeeFile, canSeeTask, canView, canWork, isStudio } from '../access'
+import { getDeliverable, listTasks, loadBundle, logEvent, move, openDraft, roundOf, type Bundle } from '../data'
 import { newId, randomToken, sha256 } from '../crypto'
 import { Layout, Title } from '../layout'
 import { Due, HOLD_LABEL, StageBar, StagePill, Thread, VersionBody } from '../ui'
 import { notify } from '../notify'
-import { fmtSize, fmtTime, isHttpUrl, now, pick, str, today, TYPES, ymd } from '../util'
+import { backTo, fmtSize, fmtTime, isHttpUrl, now, pick, str, today, TYPES, ymd } from '../util'
 import { assigneeOptions, DetailFields, readDetails } from './work'
+import { TaskSection } from './tasks'
 import { clientDeliverablePage } from './client'
 
 const CHANNELS = ['WhatsApp', 'Telegram', 'Phone call', 'Email', 'In person'] as const
@@ -41,6 +42,8 @@ const DONE: Record<string, string> = {
   recorded: 'Recorded.',
   delivered: 'Delivered. The client can download the released files.',
   comment: 'Comment added.',
+  task: 'Task saved.',
+  removed: 'Task deleted.',
 }
 
 deliverables.get('/:id', async (c) => {
@@ -59,7 +62,7 @@ deliverables.get('/:id', async (c) => {
   const seen = (f: FileRow) => canSeeFile(user, d, f, b.versions.find((y) => y.id === f.version_id) ?? null)
   const working = b.files.filter((f) => f.category === 'working' && seen(f))
   const finals = b.files.filter((f) => f.category === 'final' && seen(f))
-  const [people, events, links] = await Promise.all([
+  const [people, events, links, tasks] = await Promise.all([
     studio ? assigneeOptions(c.env) : [],
     c.env.DB.prepare('SELECT actor, action, created_at FROM events WHERE deliverable_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 40').bind(d.id)
       .all<{ actor: string; action: string; created_at: number }>().then((r) => r.results),
@@ -67,6 +70,7 @@ deliverables.get('/:id', async (c) => {
       ? c.env.DB.prepare('SELECT id, kind, recipient, expires_at FROM share_links WHERE deliverable_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC')
           .bind(d.id, now()).all<{ id: string; kind: string; recipient: string; expires_at: number }>().then((r) => r.results)
       : [],
+    listTasks(c.env, 't.deliverable_id = ?', [d.id]).then((r) => r.filter((t) => canSeeTask(user, t))),
   ])
   const vLabel = (id: string | null) => {
     const y = b.versions.find((q) => q.id === id)
@@ -122,6 +126,8 @@ deliverables.get('/:id', async (c) => {
               {drafting && (!v || v.id === latest?.id) && <DraftEditor d={d} draft={draft} files={draft ? versionFiles : []} />}
             </section>
 
+            {(tasks.length > 0 || (studio && !d.cancelled_at)) && <TaskSection d={d} tasks={tasks} people={people} user={user} />}
+
             <section>
               <div class="section-head"><h2>Internal notes</h2><span class="pill">Team only</span></div>
               <div class="stack">
@@ -153,7 +159,7 @@ deliverables.get('/:id', async (c) => {
             )}
             {user.role !== 'reviewer' && (
               <FileCard title="Working files" help="PSD, AI, footage and other source files. Never shown to the client." files={working} user={user} d={d} versions={b.versions}
-                upload={work ? 'working' : undefined} />
+                upload={canHelp(user, d) ? 'working' : undefined} />
             )}
 
             {studio && (
@@ -428,9 +434,10 @@ deliverables.post('/:id/take', requireStudio, async (c) => {
   if (!x) return c.notFound()
   const r = await c.env.DB.prepare('UPDATE deliverables SET assignee_id = ?, updated_at = unixepoch() WHERE id = ? AND assignee_id IS NULL AND external_name IS NULL')
     .bind(x.user.id, x.d.id).run()
-  if (!r.meta.changes) return go(c, x.d.id, { error: 'Someone already has this one.' })
+  const { back } = await c.req.parseBody()
+  if (!r.meta.changes) return c.redirect(backTo(back, `/d/${x.d.id}`, { error: 'Someone already has this one.' }))
   await logEvent(c.env, x.d.id, x.user.name, 'took this on').run()
-  return go(c, x.d.id)
+  return c.redirect(backTo(back, `/d/${x.d.id}`))
 })
 
 deliverables.post('/:id/hold', requireStudio, async (c) => {

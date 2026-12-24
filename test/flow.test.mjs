@@ -245,6 +245,97 @@ test('large files arrive in parts and come back intact, with seeking', async () 
   assert.deepEqual([...new Uint8Array(await part.arrayBuffer())], [7, 9, 7])
 })
 
+test('tasks: assign, take, mark done, undo', async () => {
+  const d = await make('Eid campaign', { assignee_id: 'team' })
+  const add = async (form) => {
+    const r = await P.owner.post('/t', { back: `/d/${d}#tasks`, ...form })
+    assert.equal(r.done, 'task', r.text.slice(0, 200))
+    return sql(`SELECT id FROM tasks WHERE title='${form.title}'`)[0].id
+  }
+  const copy = await add({ deliverable_id: d, title: 'TASKCOPY', note: 'TASKNOTE', assignee_id: 'free2', due_on: '2026-01-05' })
+  const open = await add({ deliverable_id: d, title: 'TASKOPEN' })
+  const studio = await add({ title: 'STUDIOTASK', assignee_id: 'team' })
+  const row = (id) => sql(`SELECT assignee_id, done_at IS NOT NULL AS done, done_by FROM tasks WHERE id='${id}'`)[0]
+  assert.ok((await P.owner.post('/t', { title: ' ' })).error, 'a task needs a name')
+  assert.equal((await P.owner.post('/t', { title: 'x', deliverable_id: 'nope' })).status, 404)
+
+  // The dashboard
+  let home = await P.team.page('/')
+  for (const s of ['TASKOPEN', 'STUDIOTASK', 'Who has what', 'Nobody has these yet']) assert.ok(home.includes(s), s)
+  assert.ok((await P.team.page('/?view=overdue')).includes('TASKCOPY'))
+  assert.ok(!(await P.team.page('/?view=today')).includes('TASKCOPY'))
+  assert.ok((await P.team.page('/?who=free2')).includes('TASKCOPY'))
+  assert.ok((await P.team.page(`/d/${d}`)).includes('0 of 2 done'))
+
+  // Only one person can take it
+  assert.equal((await P.team.post(`/t/${open}/take`, { back: '/' })).error, null)
+  assert.equal((await P.owner.post(`/t/${open}/take`, { back: '/' })).error, 'Someone already has this one.')
+  assert.equal(row(open).assignee_id, 'team')
+  const work = await make('Up for grabs')
+  const took = await P.team.post(`/d/${work}/take`, { back: '/?view=unassigned' })
+  assert.equal(took.path, '/')
+  assert.equal(sql(`SELECT assignee_id FROM deliverables WHERE id='${work}'`)[0].assignee_id, 'team')
+
+  // Done, then undo
+  const done = await P.team.post(`/t/${studio}/done`, { back: '/' })
+  assert.equal(done.q.get('ticked'), studio)
+  assert.ok((await P.team.page(`/?ticked=${studio}`)).includes('Undo'))
+  assert.ok(!(await P.team.page('/')).includes('STUDIOTASK'))
+  await P.team.post(`/t/${studio}/reopen`, { back: '/' })
+  assert.deepEqual(row(studio), { assignee_id: 'team', done: 0, done_by: null })
+
+  // Never sends anyone to another site
+  for (const back of ['//evil.example', '/..//evil.example', '/.//evil.example', 'https://evil.example', '/\\evil.example']) {
+    const r = await P.team.req(`/t/${studio}/reopen`, { method: 'POST', body: new URLSearchParams({ back }) })
+    assert.match(r.headers.get('location'), /^\/(?!\/)/, back)
+  }
+})
+
+test('tasks: who can see and do what', async () => {
+  const id = (title) => sql(`SELECT id, deliverable_id AS d FROM tasks WHERE title='${title}'`)[0]
+  const copy = id('TASKCOPY'), other = id('TASKOPEN'), studio = id('STUDIOTASK')
+  const d = copy.d
+
+  // Clients never see tasks
+  assert.ok(!/TASK/.test(await P.a.page(`/d/${d}`)) && !/TASK/.test(await P.a.page('/')))
+  for (const p of [`/t/${copy.id}`, '/t/new']) assert.equal(await P.a.status(p), 404, p)
+  assert.equal((await P.a.post(`/t/${copy.id}/done`)).status, 404)
+  assert.equal((await P.a.post('/t', { title: 'x' })).status, 404)
+
+  // A freelancer with one task: opens the work and adds working files, nothing more
+  const page = await P.free2.page(`/d/${d}`)
+  assert.ok(page.includes('TASKCOPY') && !page.includes('TASKOPEN'))
+  assert.ok((await P.free2.page('/')).includes('TASKCOPY'))
+  assert.equal(await P.free2.status(`/t/${other.id}`), 404)
+  assert.equal(await P.free2.status(`/t/${studio.id}`), 404)
+  const w = await P.free2.upload(d, 'working', 'copy.txt', Buffer.from('words'))
+  assert.equal(w.status, 200)
+  assert.equal((await P.free2.upload(d, 'review', 'a.png', PNG)).status, 404)
+  assert.equal((await P.free2.upload(d, 'final', 'a.png', PNG)).status, 404)
+  assert.equal((await P.free2.post(`/d/${d}/submit`, { caption: 'x', action: 'submit' })).status, 404)
+  for (const act of ['', '/take', '/delete']) assert.equal((await P.free2.post(`/t/${copy.id}${act}`, { title: 'x' })).status, 404, act)
+  assert.equal((await P.free2.post(`/t/${other.id}/done`)).status, 404)
+  assert.equal((await P.free2.post(`/t/${copy.id}/done`, { back: '/' })).status, 302)
+  assert.equal(sql(`SELECT done_by FROM tasks WHERE id='${copy.id}'`)[0].done_by, 'free2')
+  assert.equal(await P.free.status(`/d/${d}`), 404, 'no task, no access')
+
+  // The reviewer reads tasks on client work, but not studio tasks, and changes nothing
+  assert.ok((await P.rev.page(`/d/${d}`)).includes('TASKOPEN'))
+  assert.equal(await P.rev.status(`/t/${studio.id}`), 404)
+  assert.ok(!(await P.rev.page('/')).includes('STUDIOTASK'))
+  for (const act of ['', '/take', '/done', '/delete']) assert.equal((await P.rev.post(`/t/${other.id}${act}`, { title: 'x' })).status, 404, act)
+  assert.equal((await P.rev.post('/t', { title: 'x' })).status, 404)
+
+  // Taking the task away takes the access away. Cancelling hides the tasks.
+  await P.team.post(`/t/${copy.id}`, { title: 'TASKCOPY', assignee_id: 'team' })
+  assert.equal(await P.free2.status(`/d/${d}`), 404)
+  assert.equal(await P.free2.status(`/files/${w.id}`), 404)
+  await P.team.post(`/d/${d}/cancel`, { reason: 'Stopped' })
+  assert.ok(!(await P.team.page('/')).includes('TASKOPEN'))
+  await P.team.post(`/t/${other.id}/delete`)
+  assert.equal(id('TASKOPEN'), undefined)
+})
+
 test('cancelled work and removed people lose access', async () => {
   const d = await make('Dropped', { assignee_id: 'free' })
   assert.equal(await P.a.status(`/d/${d}`), 200)
@@ -273,6 +364,7 @@ test('emails go to the right people and never carry internal text to clients', (
   assert.ok(client.some((m) => m.includes('Ready for your review: Sunset menu')))
   assert.ok(client.some((m) => m.includes('Delivered: Sunset menu')))
   assert.ok(mails.some((m) => m.startsWith('to=team@example.com') && m.includes('Changes requested: Sunset menu')))
-  assert.ok(!client.some((m) => /INTERNALNOTE|HUSH|EVIDENCETEXT|EXEMPTREASON|internal review/.test(m)))
+  assert.ok(mails.some((m) => m.startsWith('to=free2@example.com') && m.includes('New task: TASKCOPY')))
+  assert.ok(!client.some((m) => /INTERNALNOTE|HUSH|EVIDENCETEXT|EXEMPTREASON|internal review|TASK/.test(m)))
   assert.ok(!mails.some((m) => m.startsWith('to=b@')), 'the other client hears nothing')
 })

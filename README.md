@@ -21,6 +21,10 @@ With `EMAIL_PROVIDER=log` (the default), login codes print in the terminal inste
 
 `npm test` starts the app with an empty temporary database and walks a fake client through the whole flow, including the permission checks for every role. `npm run typecheck` checks types.
 
+## Dashboard and tasks
+
+The studio home shows deliverables and tasks together: your own work by due date, what needs checking or sending, what nobody has taken, and who has what. A task is an optional step inside a deliverable, or a studio job with no client. Clients never see tasks.
+
 ## How work moves
 
 Client > project (or retainer cycle) > deliverable > versions. A deliverable goes To do, In progress, Internal review, Client review, Approved, Delivered.
@@ -34,8 +38,8 @@ Client > project (or retainer cycle) > deliverable > versions. A deliverable goe
 | --- | --- |
 | Owner | Everything, including the team page |
 | Team | All studio work, including clearing internal review and sending to clients |
-| Reviewer | See work, leave internal notes |
-| Freelancer | Only their assigned work: upload, submit for internal review |
+| Reviewer | See work and its tasks, leave internal notes |
+| Freelancer | Only their assigned work: upload, submit for internal review. With just a task on it: open the work, add working files, mark the task done |
 | Client | Only their own published work: comment, approve, request changes, download released files |
 
 ## Preview deploy
