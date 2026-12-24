@@ -9,7 +9,9 @@ import { loadUser, requireUser, requestCode, verifyCode, setSessionCookie, logou
 import { safePath } from './util'
 import { clients } from './routes/clients'
 import { onboarding } from './routes/onboarding'
-import { newDeliverable, projects, studioHome } from './routes/work'
+import { newDeliverable, projects } from './routes/work'
+import { studioHome } from './routes/home'
+import { tasks } from './routes/tasks'
 import { deliverables } from './routes/deliverable'
 import { clientHome } from './routes/client'
 import { files } from './routes/files'
@@ -137,13 +139,14 @@ app.post('/logout', async (c) => {
 // ---------- Pages ----------
 app.get('/', requireUser, async (c) => {
   const user = c.get('user')!
-  return c.html(user.role === 'client' ? await clientHome(c.env, user) : await studioHome(c.env, user, c.req.query('view')))
+  return c.html(user.role === 'client' ? await clientHome(c.env, user) : await studioHome(c.env, user, c.req.query()))
 })
 app.route('/clients', clients)
 app.route('/onboarding', onboarding)
 app.route('/p', projects)
 app.route('/d', newDeliverable)
 app.route('/d', deliverables)
+app.route('/t', tasks)
 app.route('/files', files)
 app.route('/r', share)
 app.route('/team', team)

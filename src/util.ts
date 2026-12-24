@@ -51,6 +51,16 @@ export function safePath(v: unknown): string {
   return /^\/(?![/\\])[^\\\s]*$/.test(s) ? s : '/'
 }
 
+/** Where to go after a form: the page it was sent from (if it said so), with a fresh message. */
+export function backTo(back: unknown, fallback: string, q: { error?: string; done?: string; ticked?: string } = {}): string {
+  const u = new URL(back ? safePath(back) : fallback, 'http://local')
+  for (const k of ['error', 'done', 'ticked'] as const) {
+    u.searchParams.delete(k)
+    if (q[k]) u.searchParams.set(k, q[k])
+  }
+  return safePath(u.pathname + u.search + u.hash) // checked again: "/..//x" only turns bad once it is resolved
+}
+
 export const STAGES: { id: Stage; label: string }[] = [
   { id: 'todo', label: 'Brief' },
   { id: 'in_progress', label: 'In progress' },

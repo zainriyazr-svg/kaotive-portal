@@ -1,9 +1,13 @@
-import type { Comment, Decision, Deliverable, Env, FileRow, Stage, Version } from './types'
+import type { Comment, Decision, Deliverable, Env, FileRow, Stage, Task, Version } from './types'
 import { newId } from './crypto'
 import { now } from './util'
 
 const D_SELECT = `SELECT d.*, p.name AS project_name, p.client_id, c.name AS client_name, c.phone AS client_phone,
-    c.review_required, u.name AS assignee_name
+    c.review_required, u.name AS assignee_name,
+    (SELECT v.published_at FROM versions v WHERE v.id = d.current_version_id) AS sent_at,
+    (SELECT COUNT(*) FROM tasks t WHERE t.deliverable_id = d.id) AS tasks_total,
+    (SELECT COUNT(*) FROM tasks t WHERE t.deliverable_id = d.id AND t.done_at IS NOT NULL) AS tasks_done,
+    (SELECT group_concat(t.assignee_id) FROM tasks t WHERE t.deliverable_id = d.id) AS task_people
   FROM deliverables d
   JOIN projects p ON p.id = d.project_id
   JOIN clients c ON c.id = p.client_id
@@ -15,6 +19,19 @@ export const getDeliverable = (env: Env, id: string) =>
 export const listDeliverables = (env: Env, where: string, binds: unknown[] = []) =>
   env.DB.prepare(`${D_SELECT} WHERE ${where} ORDER BY d.due_on IS NULL, d.due_on, d.created_at DESC`)
     .bind(...binds).all<Deliverable>().then((r) => r.results)
+
+const T_SELECT = `SELECT t.*, u.name AS assignee_name, d.title AS deliverable_title, c.name AS client_name, d.hold, d.cancelled_at
+  FROM tasks t
+  LEFT JOIN users u ON u.id = t.assignee_id
+  LEFT JOIN deliverables d ON d.id = t.deliverable_id
+  LEFT JOIN projects p ON p.id = d.project_id
+  LEFT JOIN clients c ON c.id = p.client_id`
+
+export const getTask = (env: Env, id: string) => env.DB.prepare(`${T_SELECT} WHERE t.id = ?`).bind(id).first<Task>()
+
+export const listTasks = (env: Env, where: string, binds: unknown[] = []) =>
+  env.DB.prepare(`${T_SELECT} WHERE ${where} ORDER BY t.done_at IS NOT NULL, t.due_on IS NULL, t.due_on, t.created_at`)
+    .bind(...binds).all<Task>().then((r) => r.results)
 
 export type Bundle = { versions: Version[]; files: FileRow[]; comments: Comment[]; decisions: Decision[] }
 

@@ -9,7 +9,7 @@ const studioPeople = (env: Env) =>
   env.DB.prepare("SELECT id, email, name, role FROM users WHERE active = 1 AND role IN ('owner','team')").all<Person>().then((r) => r.results)
 const clientPeople = (env: Env, clientId: string) =>
   env.DB.prepare("SELECT id, email, name, role FROM users WHERE active = 1 AND role = 'client' AND client_id = ?").bind(clientId).all<Person>().then((r) => r.results)
-const assignee = (env: Env, d: Deliverable) =>
+const assignee = (env: Env, d: Pick<Deliverable, 'assignee_id'>) =>
   env.DB.prepare("SELECT id, email, name, role FROM users WHERE active = 1 AND role != 'client' AND id = ?").bind(d.assignee_id).all<Person>().then((r) => r.results)
 
 export type Audience = 'studio' | 'client' | 'assignee'
@@ -17,9 +17,9 @@ export type Audience = 'studio' | 'client' | 'assignee'
 /** Emails the right people in the background. Client emails must never carry internal text. */
 export function notify(
   c: Context<AppEnv>,
-  d: Deliverable,
+  d: Pick<Deliverable, 'id' | 'client_id' | 'assignee_id'>,
   to: Audience[],
-  msg: { subject: string; line: string; quote?: string | null; button?: string },
+  msg: { subject: string; line: string; quote?: string | null; button?: string; path?: string },
 ) {
   const env = c.env
   const actor = c.get('user')?.id
@@ -30,7 +30,7 @@ export function notify(
     for (const p of people.values()) {
       // Demo accounts don't have real mailboxes.
       if (env.EMAIL_PROVIDER !== 'log' && p.email.endsWith('@example.com')) continue
-      const url = `${p.role === 'client' ? env.PORTAL_URL : env.STUDIO_URL}/d/${d.id}`
+      const url = `${p.role === 'client' ? env.PORTAL_URL : env.STUDIO_URL}${msg.path ?? `/d/${d.id}`}`
       const quote = msg.quote ? `\n\n"${msg.quote}"` : ''
       await sendEmail(env, {
         to: p.email,

@@ -52,6 +52,29 @@ export type Deliverable = {
   client_phone: string | null
   review_required: number
   assignee_name: string | null
+  sent_at: number | null
+  tasks_total: number
+  tasks_done: number
+  /** Comma-separated ids of everyone with a task on this deliverable. */
+  task_people: string | null
+}
+
+export type Task = {
+  id: string
+  deliverable_id: string | null
+  title: string
+  note: string | null
+  assignee_id: string | null
+  external_name: string | null
+  due_on: string | null
+  done_at: number | null
+  created_at: number
+  // joined, empty for a studio task
+  assignee_name: string | null
+  deliverable_title: string | null
+  client_name: string | null
+  hold: Deliverable['hold']
+  cancelled_at: number | null
 }
 
 export type Version = {
