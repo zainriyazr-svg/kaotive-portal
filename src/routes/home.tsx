@@ -69,13 +69,13 @@ const free = (i: Item) => making(i) && !i.key
 
 type View = { id: string; label: string; match: (i: Item) => boolean; tile?: { tone: Tone; icon: IconName } }
 const VIEWS: View[] = [
-  // The four that decide what happens today get a tile, in the colour, icon and words of the chip they count.
+  { id: 'unassigned', label: 'Up for grabs', tile: { tone: 'grey', icon: 'take' }, match: free },
+  // These four decide what happens today. Their tiles are in the colour, icon and words of the chip they count.
   { id: 'overdue', label: 'Overdue', tile: { tone: 'red', icon: 'late' }, match: late },
   { id: 'today', label: 'Due today', tile: { tone: 'orange', icon: 'calendar' }, match: dueToday },
   { id: 'review', label: 'Internal review', tile: STAGE_LOOK.internal_review, match: (i) => i.stage === 'internal_review' },
   { id: 'client', label: 'Client review', tile: STAGE_LOOK.client_review, match: (i) => i.stage === 'client_review' },
   { id: 'finals', label: 'Final files to send', match: owesFiles },
-  { id: 'unassigned', label: 'Up for grabs', match: free },
   { id: 'held', label: 'Blocked or on hold', match: (i) => open(i) && !!i.hold },
 ]
 
@@ -123,10 +123,11 @@ const Row = (props: RowOptions & { i: Item }) => {
   )
 }
 
-const Group = (props: RowOptions & { title: string; tone?: Tone; icon: IconName; items: Item[]; hint?: string }) => props.items.length === 0 ? null : (
+const Group = (props: RowOptions & { title: string; tone?: Tone; icon: IconName; items: Item[]; hint?: string; max?: number; more?: string }) => props.items.length === 0 ? null : (
   <section>
     <h2 class={`stage-h t-${props.tone ?? 'grey'}`}><Icon name={props.icon} size={20} />{props.title}<span class="tally">{props.items.length}</span>{props.hint && <span class="hint small muted">{props.hint}</span>}</h2>
-    <ul class="list">{props.items.map((i) => <Row {...props} i={i} />)}</ul>
+    <ul class="list">{props.items.slice(0, props.max).map((i) => <Row {...props} i={i} />)}</ul>
+    {props.max && props.items.length > props.max && <a class="add see-all" href={props.more}>See all {props.items.length}</a>}
   </section>
 )
 
@@ -348,7 +349,7 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
                 const n = all.filter(v.match).length
                 const on = view?.id === v.id
                 return (
-                  <a class={`stat t-${v.tile!.tone} ${n ? 'on' : ''}`} href={on ? link({ tab: 'all' }, layout) : link({ view: v.id }, layout)} aria-current={on ? 'true' : undefined}>
+                  <a class={`stat t-${v.tile!.tone} ${n ? 'on' : ''} ${v.id === 'unassigned' ? 'grabs' : ''}`} href={on ? link({ tab: 'all' }, layout) : link({ view: v.id }, layout)} aria-current={on ? 'true' : undefined}>
                     <span class="stat-h"><Icon name={v.tile!.icon} size={18} />{v.label}</span><b>{n}</b>
                   </a>
                 )
@@ -394,10 +395,11 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
                 shown.length ? <Stages {...row} items={shown} hideWho={!everyone || !!who} /> : <Empty><p>{day ? `Nothing due on ${fmtDay(day)}.` : 'Nothing here right now.'}</p></Empty>
               ) : (
                 <>
-                  {(freelancer ? mine : todo).length ? <Stages {...row} items={freelancer ? mine : todo} hideWho /> : <Empty><p>{freelancer ? 'Nothing assigned to you right now.' : grabs.length ? "You're clear. Take something below when you're ready." : "You're clear."}</p></Empty>}
+                  {/* First, so nobody misses it. Capped, so it never buries your own work. */}
+                  {studio && <Group {...row} title="Up for grabs" icon="take" items={grabs} max={5} more={link({ view: 'unassigned' }, layout)} hideWho hint="Nobody has these yet" />}
+                  {(freelancer ? mine : todo).length ? <Stages {...row} items={freelancer ? mine : todo} hideWho /> : <Empty><p>{freelancer ? 'Nothing assigned to you right now.' : grabs.length ? "You're clear. Take something above when you're ready." : "You're clear."}</p></Empty>}
                   {studio && (
                     <>
-                      <Group {...row} title="Up for grabs" icon="take" items={grabs} hideWho hint="Nobody has these yet" />
                       <Group {...row} title="Ready to check" {...STAGE_LOOK.internal_review} items={all.filter((i) => i.stage === 'internal_review' && !i.helping)} />
                       <Group {...row} title="Final files to send" {...STAGE_LOOK.approved} items={all.filter((i) => owesFiles(i) && !mine.includes(i))} />
                     </>

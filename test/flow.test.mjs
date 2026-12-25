@@ -356,6 +356,8 @@ test('tasks: assign, take, mark done, undo', async () => {
   let home = await P.team.page('/')
   for (const s of ['Eid campaign', '0 of 2 steps done', 'STUDIOTASK', 'Who has what', 'Up for grabs', 'Take it']) assert.ok(home.includes(s), s)
   assert.ok(!home.includes('TASKOPEN'), 'a step has no row of its own')
+  assert.ok(home.includes('Nobody has these yet') && home.indexOf('Nobody has these yet') < home.indexOf('To do<span class="tally">'), 'unassigned work comes before my own list')
+  assert.ok(home.includes('/?view=unassigned'), 'and has its own tile')
   assert.ok((await P.team.page('/?view=overdue')).includes('TASKCOPY'))
   assert.ok(!(await P.team.page('/?view=today')).includes('TASKCOPY'))
   assert.ok((await P.team.page('/?who=free2')).includes('TASKCOPY'))
