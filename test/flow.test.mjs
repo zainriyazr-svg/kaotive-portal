@@ -390,6 +390,10 @@ test('new task form: client work or a studio task, with files', async () => {
     assert.equal((await P[who].post(`/files/${f.id}/delete`)).status, 404, who)
     assert.equal((await P[who].post('/d', { title: 'x', project_id: 'studio' })).status, 404, who)
   }
+  // The + button offers expenses to the owner only. Everyone else gets no hint of them.
+  assert.ok((await P.owner.page('/')).includes('/finance/expenses/new'))
+  for (const who of ['team', 'rev', 'free2', 'a']) assert.ok(!/expense/i.test(await P[who].page('/')), who)
+
   // Given to a freelancer, they can open its files and add their own, but not delete ours
   await P.team.post(`/t/${job.task}`, { title: 'STUDIOJOB', assignee_id: 'free2' })
   assert.equal(await P.free2.status(`/files/${f.id}`), 200)

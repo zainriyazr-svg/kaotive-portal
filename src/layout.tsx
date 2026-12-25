@@ -49,12 +49,15 @@ const StudioFrame = (props: { u: User; at?: string; children: Child }) => {
   const { u, at } = props
   const nav = STUDIO_NAV.filter((n) => n.show(u))
   const studio = isStudio(u)
+  const owner = u.role === 'owner' // expenses include salaries, so nobody else gets a hint of them
   const half = Math.ceil(nav.length / 2)
   return (
     <>
       <header class="side">
         <Word brand="studio" />
-        {studio && <a class="btn side-new" href="/d/new"><Icon name="plus" />New task</a>}
+        {owner
+          ? <button class="btn side-new" type="button" data-open="new"><Icon name="plus" />New</button>
+          : studio && <a class="btn side-new" href="/d/new"><Icon name="plus" />New task</a>}
         <nav class="side-nav" aria-label="Main"><Links items={nav} at={at} /></nav>
         <div class="me">
           <Avatar name={u.name} />
@@ -67,9 +70,20 @@ const StudioFrame = (props: { u: User; at?: string; children: Child }) => {
       {nav.length > 1 && (
         <nav class="tabs" aria-label="Main">
           <Links items={nav.slice(0, half)} at={at} />
-          {studio && <a class="tab-new" href="/d/new" aria-label="New task"><Icon name="plus" size={24} /></a>}
+          {owner
+            ? <button class="tab-new" type="button" data-open="new" aria-label="New"><Icon name="plus" size={24} /></button>
+            : studio && <a class="tab-new" href="/d/new" aria-label="New task"><Icon name="plus" size={24} /></a>}
           <Links items={nav.slice(half)} at={at} />
         </nav>
+      )}
+      {owner && (
+        <dialog id="new" class="sheet" aria-labelledby="new-h">
+          <div class="row between"><h2 id="new-h">Add something new</h2><button class="icon-btn" type="button" data-close aria-label="Close"><Icon name="plus" /></button></div>
+          <ul class="choices">
+            <li><a href="/d/new"><span class="tile"><Icon name="task" size={20} /></span><span><strong>New task</strong><span class="small muted">Work for a client or the studio</span></span></a></li>
+            <li><a href="/finance/expenses/new"><span class="tile"><Icon name="receipt" size={20} /></span><span><strong>Add expense</strong><span class="small muted">Something you bought, a salary or a bill</span></span></a></li>
+          </ul>
+        </dialog>
       )}
       <dialog id="me" class="sheet" aria-labelledby="me-h">
         <div class="row between"><div class="row"><Avatar name={u.name} big /><div><h2 id="me-h">{u.name}</h2><span class="small muted">{ROLE_LABEL[u.role]}</span></div></div><button class="icon-btn" type="button" data-close aria-label="Close"><Icon name="plus" /></button></div>
