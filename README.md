@@ -23,7 +23,28 @@ With `EMAIL_PROVIDER=log` (the default), login codes print in the terminal inste
 
 ## Dashboard and tasks
 
-The studio home shows deliverables and tasks together: your own work by due date, what needs checking or sending, what nobody has taken, and who has what. A task is an optional step inside a deliverable, or a studio job with no client. Clients never see tasks.
+In the interface everything is called a task. In the code there are two kinds: a **deliverable** (client work with versions and approvals) and a **task** (a step inside a deliverable, or a studio job with no client). Clients never see steps or studio jobs.
+
+The studio home has two tabs, My tasks and All tasks, and either can be shown as a list or a board (`?tab=all`, `?as=board`, plus `view`, `client`, `who` and `day` filters). Both group work by stage. Work nobody has shows a "Take it" button. Cards open the work instead of dragging, because moving a stage means doing its step (uploading, checking, approving).
+
+`/d/new` is the one form for new work. Picking a client's project creates a deliverable, picking Studio creates a studio task. Files added there are uploaded once the task exists, and stay with the team.
+
+## Look
+
+Everything visual is in `public/app.css` (`finance.css` adds only what Finance needs), with icons in `src/icons.tsx`. The team gets a sidebar on a computer and a tab bar on a phone. Clients get one slim bar, with the work beside the decision on a computer and stacked on a phone.
+
+Colour means status and nothing else. Use `Chip` from `src/ui.tsx` with one of its tones, so every status keeps its colour and icon. The big tiles use the same tones, icons and words as the chips they count:
+
+| Colour | Means |
+| --- | --- |
+| Blue | Being made |
+| Violet | With us to check |
+| Yellow | With the client, or waiting to be paid |
+| Green | Done, approved or paid |
+| Orange | On hold, or due soon |
+| Red | Blocked or late |
+
+People, clients and work types stay neutral. The dashboard tiles only light up when there is something in them.
 
 ## How work moves
 

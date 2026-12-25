@@ -1,8 +1,8 @@
 import { Hono } from 'hono'
-import type { AppEnv, Deliverable, FileRow, User, Version } from '../types'
+import type { AppEnv, Deliverable, FileRow, Task, User, Version } from '../types'
 import { requireUser } from '../auth'
-import { canDeleteFile, canHelp, canSeeFile, canWork, isStudio } from '../access'
-import { getDeliverable, logEvent, openDraft } from '../data'
+import { canDeleteFile, canDeleteTaskFile, canHelp, canSeeFile, canSeeTaskFile, canTickTask, canWork, isStudio } from '../access'
+import { getDeliverable, getTask, logEvent, openDraft } from '../data'
 import { newId } from '../crypto'
 import { finishUpload, MAX_FILE, mimeFor, PART_SIZE, putPart, removeFile, serveFile, startUpload } from '../storage'
 import { pick } from '../util'
@@ -15,19 +15,25 @@ const PREVIEW_MAX_TOTAL = 1024 ** 3
 export const files = new Hono<AppEnv>()
 files.use('*', requireUser)
 
-async function load(env: AppEnv['Bindings'], id: string): Promise<{ f: FileRow; d: Deliverable; v: Version | null } | null> {
+/** A file with what it belongs to: a deliverable, or a studio task. */
+type Loaded = { f: FileRow; v: Version | null } & ({ d: Deliverable; t: null } | { d: null; t: Task })
+async function load(env: AppEnv['Bindings'], id: string): Promise<Loaded | null> {
   const f = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(id).first<FileRow>()
   if (!f) return null
-  const d = await getDeliverable(env, f.deliverable_id)
+  if (f.task_id) {
+    const t = await getTask(env, f.task_id)
+    return t && { f, d: null, t, v: null }
+  }
+  const d = await getDeliverable(env, f.deliverable_id!)
   if (!d) return null
   const v = f.version_id ? await env.DB.prepare('SELECT * FROM versions WHERE id = ?').bind(f.version_id).first<Version>() : null
-  return { f, d, v }
+  return { f, d, t: null, v }
 }
 
 files.get('/:id', async (c) => {
   const x = await load(c.env, c.req.param('id'))
   const u = c.get('user')!
-  if (!x || !canSeeFile(u, x.d, x.f, x.v)) return c.notFound()
+  if (!x || !(x.t ? canSeeTaskFile(u, x.t, x.f) : canSeeFile(u, x.d, x.f, x.v))) return c.notFound()
   // Clients can look at review versions, but only download what has been released.
   const download = c.req.query('download') === '1' && (u.role !== 'client' || !!x.f.released_at)
   return serveFile(c.env, x.f, { range: c.req.header('range'), download })
@@ -35,8 +41,8 @@ files.get('/:id', async (c) => {
 
 // ---------- Upload: start, send parts, finish ----------
 const mayUpload = (u: User, d: Deliverable, category: string) => (category === 'working' ? canHelp(u, d) : canWork(u, d))
-const uploadable = (u: User, x: { f: FileRow; d: Deliverable }) =>
-  mayUpload(u, x.d, x.f.category) && x.f.status === 'uploading' && x.f.uploaded_by === u.id
+const uploadable = (u: User, x: Loaded) =>
+  (x.t ? canTickTask(u, x.t) : mayUpload(u, x.d, x.f.category)) && x.f.status === 'uploading' && x.f.uploaded_by === u.id
 
 const LATE = 'This version was submitted while the file was uploading.'
 async function discard(env: AppEnv['Bindings'], f: FileRow, abort = false) {
@@ -48,9 +54,12 @@ files.post('/', async (c) => {
   const u = c.get('user')!
   if (!c.req.header('content-type')?.startsWith('application/json')) return c.json({ error: 'Bad request' }, 400)
   const b = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>)
-  const d = await getDeliverable(c.env, String(b.deliverable ?? ''))
-  const category = pick(b.category, CATEGORIES, 'working')
-  if (!d || !mayUpload(u, d, category)) return c.json({ error: 'Not found' }, 404)
+  const t = b.task ? await getTask(c.env, String(b.task)) : null
+  const d = b.task ? null : await getDeliverable(c.env, String(b.deliverable ?? ''))
+  const category = t ? 'working' : pick(b.category, CATEGORIES, 'working')
+  // A step's files belong with the work it is part of, so only studio tasks hold their own.
+  const allowed = t ? !t.deliverable_id && canTickTask(u, t) : !!d && mayUpload(u, d, category)
+  if (!allowed) return c.json({ error: 'Not found' }, 404)
 
   const name = String(b.name ?? '').replace(/[\x00-\x1f/\\]/g, '_').trim().slice(0, 200)
   const size = Number(b.size)
@@ -64,7 +73,7 @@ files.post('/', async (c) => {
   }
 
   let versionId: string | null = null
-  if (category === 'review') {
+  if (d && category === 'review') {
     if (d.stage !== 'todo' && d.stage !== 'in_progress') return c.json({ error: 'This version is locked. Start a new version first.' }, 409)
     versionId = await openDraft(c.env, d, u.id, u.name)
     if (!versionId) return c.json({ error: 'Could not start a version. Try again.' }, 409)
@@ -73,11 +82,11 @@ files.post('/', async (c) => {
 
   const id = newId('f')
   const mime = mimeFor(name)
-  const key = `clients/${d.client_id}/${d.project_id}/${d.id}/${category}/${id}`
+  const key = d ? `clients/${d.client_id}/${d.project_id}/${d.id}/${category}/${id}` : `studio/tasks/${t!.id}/${id}`
   const uploadId = await startUpload(c.env, key, mime)
   await c.env.DB.prepare(
-    `INSERT INTO files (id, deliverable_id, version_id, category, name, mime, size, storage_key, upload_id, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, d.id, versionId, category, name, mime, size, key, uploadId, u.id).run()
+    `INSERT INTO files (id, deliverable_id, task_id, version_id, category, name, mime, size, storage_key, upload_id, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, d?.id ?? null, t?.id ?? null, versionId, category, name, mime, size, key, uploadId, u.id).run()
   return c.json({ id, partSize: PART_SIZE })
 })
 
@@ -122,7 +131,7 @@ files.post('/:id/finish', async (c) => {
   }
   await c.env.DB.batch([
     c.env.DB.prepare('DELETE FROM upload_parts WHERE file_id = ?').bind(x.f.id),
-    logEvent(c.env, x.d.id, u.name, `uploaded ${x.f.name} (${x.f.category === 'review' ? `v${x.v!.number}` : x.f.category})`),
+    ...(x.d ? [logEvent(c.env, x.d.id, u.name, `uploaded ${x.f.name} (${x.f.category === 'review' ? `v${x.v!.number}` : x.f.category})`)] : []),
   ])
   return c.json({ ok: true })
 })
@@ -130,11 +139,11 @@ files.post('/:id/finish', async (c) => {
 files.post('/:id/delete', async (c) => {
   const u = c.get('user')!
   const x = await load(c.env, c.req.param('id'))
-  if (!x || !canDeleteFile(u, x.d, x.f, x.v)) return c.notFound()
+  if (!x || !(x.t ? canDeleteTaskFile(u, x.t, x.f) : canDeleteFile(u, x.d, x.f, x.v))) return c.notFound()
   await removeFile(c.env, x.f.storage_key, x.f.upload_id)
   await c.env.DB.batch([
     c.env.DB.prepare('DELETE FROM files WHERE id = ?').bind(x.f.id),
-    logEvent(c.env, x.d.id, u.name, `deleted ${x.f.name}`),
+    ...(x.d ? [logEvent(c.env, x.d.id, u.name, `deleted ${x.f.name}`)] : []),
   ])
-  return c.redirect(`/d/${x.d.id}`)
+  return c.redirect(x.t ? `/t/${x.t.id}` : `/d/${x.d.id}`)
 })

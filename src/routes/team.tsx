@@ -2,7 +2,8 @@ import { Hono } from 'hono'
 import type { AppEnv, Role } from '../types'
 import { normEmail, requireOwner } from '../auth'
 import { newId } from '../crypto'
-import { Layout, Title } from '../layout'
+import { Avatar, Layout, Title } from '../layout'
+import { Chip } from '../ui'
 import { isEmail, pick, ROLE_LABEL, str } from '../util'
 
 const ROLES = ['team', 'reviewer', 'freelancer'] as const
@@ -28,12 +29,15 @@ team.get('/', async (c) => {
           <ul class="list">
             {results.map((u) => (
               <li>
-                <div class="item people">
-                  <div><strong>{u.name}</strong><div class="small muted">{u.email} · {u.last_login ? 'has logged in' : 'never logged in'}</div></div>
-                  <span class="pill">{u.active ? ROLE_LABEL[u.role] : 'No access'}</span>
+                <div class="wk simple roomy">
+                  <div class="lead"><Avatar name={u.name} big /></div>
+                  <div class="main"><strong>{u.name}</strong><div class="small muted">{u.email} · {u.last_login ? 'has logged in' : 'never logged in'}</div></div>
+                  <div class="end">
+                  {u.active ? <Chip>{ROLE_LABEL[u.role]}</Chip> : <Chip tone="red" icon="lock">No access</Chip>}
                   {u.role !== 'owner' ? (
                     <form method="post" action={`/team/${u.id}/${u.active ? 'off' : 'on'}`}><button class="btn ghost small" type="submit">{u.active ? 'Remove access' : 'Restore'}</button></form>
-                  ) : <span></span>}
+                  ) : null}
+                  </div>
                 </div>
               </li>
             ))}

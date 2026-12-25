@@ -4,7 +4,9 @@ import type { AppEnv } from '../types'
 import { escapeHtml, requireOwner } from '../auth'
 import { newId } from '../crypto'
 import { sendEmail } from '../email'
+import { Icon, type IconName } from '../icons'
 import { Layout, Title } from '../layout'
+import { Chip, type Tone } from '../ui'
 import { fmtTime, isEmail, now, pick, safePath, str, today, ymd } from '../util'
 import {
   amount, CURRENCIES, CUSTOM, money, parseHundredths, parseMoney, plain, readSchedule, scheduleId, SCHEDULES, split, trimmed,
@@ -92,7 +94,11 @@ export const Page = (props: { c: Ctx; title: string; tab?: string; crumbs?: Chil
   )
 }
 
-const Pill = (props: { s: State }) => <span class={`pill fin-${props.s.id}`}>{props.s.label}</span>
+const LOOK: Record<State['id'], { tone: Tone; icon: IconName }> = {
+  draft: { tone: 'grey', icon: 'todo' }, open: { tone: 'yellow', icon: 'send' }, part: { tone: 'blue', icon: 'progress' },
+  paid: { tone: 'green', icon: 'approved' }, overdue: { tone: 'red', icon: 'late' }, void: { tone: 'grey', icon: 'cancelled' },
+}
+const Pill = (props: { s: State }) => <Chip {...LOOK[props.s.id]}>{props.s.label}</Chip>
 const Empty = (props: { children: Child }) => <div class="empty">{props.children}</div>
 
 /** One picture or PDF: drop it, paste it or choose it. Pasting anywhere on the page fills the first one showing. */
@@ -165,9 +171,9 @@ finance.get('/', async (c) => {
         <div class="card next" style="margin-bottom:32px"><h3>Finish setting up</h3><p class="soft">Add {setup.join(' and ').replace(/ and (?=.* and )/g, ', ')} so they show on your PDFs.</p><a class="btn" href="/finance/settings">Open settings</a></div>
       )}
       <div class="stats fin-stats">
-        <a class="stat" href="/finance/invoices?show=unpaid"><span class="small muted">Waiting to be paid</span><Sum rows={owed(open)} /></a>
-        <a class={`stat ${late.length ? 'alert' : ''}`} href="/finance/invoices?show=overdue"><span class="small muted">Overdue</span><Sum rows={owed(late)} /></a>
-        <a class="stat" href="/finance/payments"><span class="small muted">Received this month</span><Sum rows={income} /></a>
+        <a class={`stat t-yellow ${open.length ? 'on' : ''}`} href="/finance/invoices?show=unpaid"><span class="stat-h"><Icon name="send" />Waiting to be paid</span><Sum rows={owed(open)} /></a>
+        <a class={`stat t-red ${late.length ? 'on' : ''}`} href="/finance/invoices?show=overdue"><span class="stat-h"><Icon name="late" />Overdue</span><Sum rows={owed(late)} /></a>
+        <a class={`stat t-green ${income.length ? 'on' : ''}`} href="/finance/payments"><span class="stat-h"><Icon name="approved" />Received this month</span><Sum rows={income} /></a>
       </div>
       <div class="stack wide">
         <section class="card fin-out">
@@ -238,7 +244,7 @@ finance.get('/payments', async (c) => {
                 <div><a class="title" href={`/finance/docs/${p.invoice_id}`}>{p.client_name}</a><div class="small muted">{p.number ?? 'Refund'} · {p.invoice_number} · {p.method}</div></div>
                 <div class="small muted nums hide-s">{fullDay(p.paid_on)}</div>
                 <div class="nums fin-amount">{p.kind === 'refund' && '-'}{money(p.amount, p.currency)}</div>
-                <div class="end">{p.void_at ? <span class="pill fin-void">Void</span> : p.number && <a class="btn ghost small" href={`/finance/payments/${p.id}/pdf`} target="_blank" rel="noopener">Receipt</a>}</div>
+                <div class="end">{p.void_at ? <Chip icon="cancelled">Void</Chip> : p.number && <a class="btn ghost small" href={`/finance/payments/${p.id}/pdf`} target="_blank" rel="noopener">Receipt</a>}</div>
               </div>
             </li>
           ))}
@@ -594,7 +600,7 @@ finance.get('/docs/:id', async (c) => {
                     <div class="fin-pay">
                       <div class="row between">
                         <div><strong class="nums">{p.kind === 'refund' && 'Refund: '}{money(p.amount, d.currency)}</strong><div class="small muted">{[p.number, fullDay(p.paid_on), p.method, p.reference].filter(Boolean).join(' · ')}</div></div>
-                        {p.void_at ? <span class="pill fin-void">Void</span> : p.number && (
+                        {p.void_at ? <Chip icon="cancelled">Void</Chip> : p.number && (
                           <div class="row">
                             <a class="btn ghost small" href={`/finance/payments/${p.id}/pdf`} target="_blank" rel="noopener">Receipt</a>
                             <button class="btn ghost small" type="button" hidden data-share={`/finance/payments/${p.id}/pdf`} data-name={fileName(p.number, who.buyer)}>Share</button>
@@ -956,8 +962,8 @@ finance.get('/clients/:id', async (c) => {
       <div class="split">
         <div class="stack wide">
           <div class="stats fin-stats two">
-            <div class="stat"><span class="small muted">Owes now</span><Sum rows={open.map((i) => ({ currency: i.currency, n: i.balance }))} /></div>
-            <div class="stat"><span class="small muted">Paid so far</span><Sum rows={open.map((i) => ({ currency: i.currency, n: i.paid }))} /></div>
+            <div class="stat"><span class="stat-h"><Icon name="clock" />Owes now</span><Sum rows={open.map((i) => ({ currency: i.currency, n: i.balance }))} /></div>
+            <div class="stat"><span class="stat-h"><Icon name="approved" />Paid so far</span><Sum rows={open.map((i) => ({ currency: i.currency, n: i.paid }))} /></div>
           </div>
           <section><div class="section-head"><h2>Invoices</h2></div>{inv.length ? <DocRows rows={inv} hideClient /> : <Empty><p>No invoices yet.</p></Empty>}</section>
           {quotes.length > 0 && <section><div class="section-head"><h2>Quotes</h2></div><DocRows rows={quotes} hideClient /></section>}

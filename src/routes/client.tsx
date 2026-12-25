@@ -2,20 +2,18 @@ import type { Context } from 'hono'
 import type { AppEnv, Deliverable, FileRow, User } from '../types'
 import { clientBundle, listDeliverables, roundOf, type Bundle } from '../data'
 import { Layout, Title } from '../layout'
-import { Thread, VersionBody } from '../ui'
+import { Icon, type IconName } from '../icons'
+import { Chip, Media, STAGE_LOOK, Thread, TypeTile, type Tone } from '../ui'
 import { previewKind } from '../storage'
 import { fmtSize, TYPES } from '../util'
 
 // Clients see three simple states. Internal stages, team dates and names stay on our side.
-export function clientStage(d: Deliverable): { label: string; pill: string } {
-  if (d.stage === 'client_review') return { label: 'Ready for you', pill: 'client_review' }
-  if (d.stage === 'approved') return { label: 'Approved', pill: 'approved' }
-  if (d.stage === 'delivered') return { label: 'Delivered', pill: 'delivered' }
-  return { label: 'In progress', pill: 'in_progress' }
-}
 const ClientPill = (props: { d: Deliverable }) => {
-  const s = clientStage(props.d)
-  return <span class={`pill ${s.pill}`}>{s.label}</span>
+  const { stage } = props.d
+  if (stage === 'client_review') return <Chip tone="yellow" icon="eye">Ready for you</Chip>
+  if (stage === 'approved') return <Chip {...STAGE_LOOK.approved}>Approved</Chip>
+  if (stage === 'delivered') return <Chip {...STAGE_LOOK.delivered}>Files ready</Chip>
+  return <Chip {...STAGE_LOOK.in_progress}>In progress</Chip>
 }
 
 // ---------- Home ----------
@@ -28,16 +26,18 @@ export async function clientHome(env: AppEnv['Bindings'], user: User) {
   const ready = all.filter((d) => d.stage === 'client_review')
   const moving = all.filter((d) => d.stage !== 'client_review' && d.stage !== 'delivered')
   const done = all.filter((d) => d.stage === 'delivered').sort((a, b) => (b.delivered_at ?? 0) - (a.delivered_at ?? 0))
-  const thumbs = new Map<string, { id: string; mime: string }>()
-  if (ready.length) {
+  // The newest picture or video of each piece, from rounds this client has been sent.
+  const thumbs = new Map<string, Thumb>()
+  if (all.length) {
     const { results } = await env.DB.prepare(
       `SELECT f.id, f.mime, f.deliverable_id FROM files f
-       JOIN deliverables d ON d.current_version_id = f.version_id JOIN projects p ON p.id = d.project_id
-       WHERE p.client_id = ? AND d.stage = 'client_review' AND f.status = 'ready' ORDER BY f.created_at, f.name`,
-    ).bind(user.client_id).all<{ id: string; mime: string; deliverable_id: string }>()
+       JOIN versions v ON v.id = f.version_id JOIN deliverables d ON d.id = f.deliverable_id JOIN projects p ON p.id = d.project_id
+       WHERE p.client_id = ? AND d.cancelled_at IS NULL AND v.published_at IS NOT NULL AND f.status = 'ready' ORDER BY v.number DESC, f.created_at, f.name`,
+    ).bind(user.client_id).all<Thumb & { deliverable_id: string }>()
     for (const f of results) if (!thumbs.has(f.deliverable_id) && ['image', 'video'].includes(previewKind(f.mime) ?? '')) thumbs.set(f.deliverable_id, f)
   }
   const first = user.name.split(' ')[0]
+  const side = all.length > 0 || row?.status !== 'submitted'
   return (
     <Layout title="Home" user={user} at="/">
       <main id="main">
@@ -46,50 +46,68 @@ export async function clientHome(env: AppEnv['Bindings'], user: User) {
           <Title>Welcome back, {first}</Title>
           <p class="lead">{ready.length ? `${ready.length === 1 ? 'One thing is' : `${ready.length} things are`} ready for you to look at.` : all.length ? 'Nothing needs you right now. We will email you when something is ready.' : 'This is where your work will show up for you to review and approve.'}</p>
         </div>
-        <div class="stack wide">
-          {ready.length > 0 && (
-            <section>
-              <div class="section-head"><div class="row"><h2>Ready for you</h2><span class="count">{ready.length}</span></div></div>
-              <div class="review-grid">
-                {ready.map((d) => {
-                  const t = thumbs.get(d.id)
-                  return (
-                    <a class="card review" href={`/d/${d.id}`}>
-                      <div class="thumb">
-                        {t && (previewKind(t.mime) === 'image' ? <img src={`/files/${t.id}`} alt="" /> : <video src={`/files/${t.id}#t=0.1`} preload="metadata" muted playsinline></video>)}
-                      </div>
-                      <div class="text"><span class="eyebrow">{TYPES[d.type]}</span><h3>{d.title}</h3><span class="small muted">{d.project_name}</span><span class="btn">Review</span></div>
-                    </a>
-                  )
-                })}
-              </div>
-            </section>
+        <div class={side ? 'split client-home' : ''}>
+          <div class="stack wide">
+            {ready.length > 0 && (
+              <section>
+                <h2 class="stage-h t-yellow"><Icon name="eye" size={20} />Ready for you<span class="tally">{ready.length}</span></h2>
+                <div class={`review-grid ${ready.length === 1 ? 'one' : ''}`}>
+                  {ready.map((d) => {
+                    const t = thumbs.get(d.id)
+                    return (
+                      <a class="card review" href={`/d/${d.id}`}>
+                        <div class="thumb">
+                          {!t ? <TypeTile type={d.type} /> : (previewKind(t.mime) === 'image' ? <img src={`/files/${t.id}`} alt="" /> : <video src={`/files/${t.id}#t=0.1`} preload="metadata" muted playsinline></video>)}
+                        </div>
+                        <div class="text"><h3>{d.title}</h3><span class="small muted">{TYPES[d.type]} · {d.project_name}</span><span class="btn">Review</span></div>
+                      </a>
+                    )
+                  })}
+                </div>
+              </section>
+            )}
+            {moving.length > 0 && <Rows title="In progress" tone="blue" icon="progress" rows={moving} thumbs={thumbs} />}
+            {done.length > 0 && <Rows title="Delivered" tone="green" icon="delivered" rows={done} thumbs={thumbs} />}
+          </div>
+          {side && (
+            <aside class="stack">
+              {row?.status !== 'submitted' && (
+                <section class="card next t-blue">
+                  <p class="eyebrow"><Icon name="about" size={16} />About you</p>
+                  <h3>{row?.status === 'in_progress' ? 'Finish telling us about you' : 'Tell us about your business'}</h3>
+                  <p class="soft">A few questions so we can get started. It takes about 10 minutes, and you can save as you go.</p>
+                  <a class="btn block" href="/onboarding">{row?.status === 'in_progress' ? 'Continue' : 'Start'}</a>
+                </section>
+              )}
+              {all.length > 0 && (
+                <section class="card at-a-glance">
+                  <h3>At a glance</h3>
+                  <dl class="glance">
+                    <div class="t-yellow"><dt><Icon name="eye" />Ready for you</dt><dd class="nums">{ready.length}</dd></div>
+                    <div class="t-blue"><dt><Icon name="progress" />In progress</dt><dd class="nums">{moving.length}</dd></div>
+                    <div class="t-green"><dt><Icon name="delivered" />Delivered</dt><dd class="nums">{done.length}</dd></div>
+                  </dl>
+                </section>
+              )}
+            </aside>
           )}
-          {row?.status !== 'submitted' && (
-            <section class="card next">
-              <h2>{row?.status === 'in_progress' ? 'Finish telling us about you' : 'Tell us about your business'}</h2>
-              <p class="soft">A few questions so we can get started. It takes about 10 minutes, and you can save as you go.</p>
-              <a class="btn" href="/onboarding">{row?.status === 'in_progress' ? 'Continue' : 'Start'}</a>
-            </section>
-          )}
-          {moving.length > 0 && <Rows title="In progress" rows={moving} />}
-          {done.length > 0 && <Rows title="Delivered" rows={done} />}
         </div>
       </main>
     </Layout>
   )
 }
 
-const Rows = (props: { title: string; rows: Deliverable[] }) => (
+type Thumb = { id: string; mime: string }
+const Rows = (props: { title: string; tone: Tone; icon: IconName; rows: Deliverable[]; thumbs: Map<string, Thumb> }) => (
   <section>
-    <div class="section-head"><h2>{props.title}</h2></div>
+    <h2 class={`stage-h t-${props.tone}`}><Icon name={props.icon} size={20} />{props.title}<span class="tally">{props.rows.length}</span></h2>
     <ul class="list">
       {props.rows.map((d) => (
         <li>
-          <div class="item people">
-            <div><a class="title" href={`/d/${d.id}`}>{d.title}</a><div class="small muted">{TYPES[d.type]} · {d.project_name}</div></div>
-            <span></span>
-            <ClientPill d={d} />
+          <div class="wk simple">
+            <div class="lead">{previewKind(props.thumbs.get(d.id)?.mime ?? '') === 'image' ? <span class="tile art"><img src={`/files/${props.thumbs.get(d.id)!.id}`} alt="" loading="lazy" /></span> : <TypeTile type={d.type} />}</div>
+            <div class="main"><a class="title" href={`/d/${d.id}`}>{d.title}</a><div class="small muted">{TYPES[d.type]} · {d.project_name}</div></div>
+            <div class="end"><ClientPill d={d} /></div>
           </div>
         </li>
       ))}
@@ -119,90 +137,103 @@ export const ReviewView = (props: {
     return n ? `Round ${n}` : ''
   }
   const released = b.files.filter((f) => f.released_at)
+  const shown = b.files.filter((f) => v && f.version_id === v.id)
   const deciding = props.canDecide && latest && d.stage === 'client_review' && v.id === d.current_version_id
   return (
-    <main id="main" class="narrow">
+    <main id="main" class={deciding ? 'deciding' : ''}>
       <div class="head">
-        {props.crumb && <div class="crumbs"><a href="/">Home</a></div>}
+        {props.crumb && <div class="crumbs back"><a href="/">Home</a></div>}
         <Title>{d.title}</Title>
         <div class="row">{!props.replaced && <ClientPill d={d} />}<span class="small muted">{TYPES[d.type]} · {d.project_name}</span></div>
       </div>
-      <div class="stack wide">
-        {props.notice.error && <div class="error" role="alert">{props.notice.error}</div>}
-        {props.notice.done && SAID[props.notice.done] && <div class="notice" role="status">{SAID[props.notice.done]}</div>}
-
-        {props.replaced && <div class="notice info">This round has been replaced. We'll send you a new link when the next one is ready.</div>}
-
-        {released.length > 0 && (
-          <section class="card">
-            <h2>Your files</h2>
-            <ul class="files">
-              {released.map((f) => (
-                <li><span class="name">{f.name}<br /><span class="small muted nums">{fmtSize(f.size)}</span></span><a class="btn small" href={`${props.href(f)}?download=1`} aria-label={`Download ${f.name}`}>Download</a></li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {v ? (
-          <section>
-            <div class="section-head">
-              <h2>{round(v.id)}</h2>
-              {b.versions.length > 1 && (
-                <nav class="versions" aria-label="Rounds">
-                  {b.versions.map((y) => <a href={`${path}?round=${roundOf(b.versions, y.id)}`} aria-current={y.id === v.id ? 'true' : undefined}>{round(y.id)}</a>)}
-                </nav>
-              )}
-            </div>
-            {!latest && <p class="notice info" style="margin-bottom:16px">You're looking at an earlier round. <a href={path}>See the latest</a></p>}
-            <VersionBody v={v} files={b.files.filter((f) => f.version_id === v.id)} href={props.href} />
-          </section>
-        ) : released.length === 0 && (
-          <div class="empty"><p>We're working on this one. You'll get an email when it's ready for you.</p></div>
-        )}
-
-        {v && (props.canComment || b.decisions.length > 0) && (
-          <section>
-            <div class="section-head"><h2>Feedback</h2></div>
-            <div class="stack">
-              <Thread comments={b.comments} decisions={b.decisions} label={round} empty="No comments yet." />
-              {props.canComment && (
-                <form method="post" action={`${path}/comments`} class="fields">
-                  <input type="hidden" name="version_id" value={v.id} />
-                  <div><label for="body">Add a comment</label><textarea id="body" name="body" required maxlength={5000}></textarea><p class="help">A comment doesn't approve or reject anything.</p></div>
-                  <button class="btn ghost" type="submit">Send comment</button>
-                </form>
-              )}
-            </div>
-          </section>
-        )}
-
-        {deciding && (
-          <>
-            <div class="decide" role="group" aria-label="Your decision">
-              <button class="btn ghost" type="button" data-open="dlg-changes">Request changes</button>
-              <button class="btn" type="button" data-open="dlg-approve">Approve</button>
-            </div>
-            <dialog id="dlg-approve" aria-labelledby="ha">
-              <form method="post" action={`${path}/decide`}>
-                <input type="hidden" name="version_id" value={v.id} /><input type="hidden" name="decision" value="approved" />
-                <h2 id="ha">Approve {d.title}?</h2>
-                <p class="soft">We'll prepare the final files from {round(v.id).toLowerCase()} exactly as you see it.</p>
-                <div><label for="note_a">Anything to add? (optional)</label><textarea id="note_a" name="note" maxlength={5000}></textarea></div>
-                <div class="row"><button class="btn ghost" type="button" data-close>Not yet</button><button class="btn" type="submit">Approve</button></div>
-              </form>
-            </dialog>
-            <dialog id="dlg-changes" aria-labelledby="hc">
-              <form method="post" action={`${path}/decide`}>
-                <input type="hidden" name="version_id" value={v.id} /><input type="hidden" name="decision" value="changes" />
-                <h2 id="hc">What should we change?</h2>
-                <div><label for="note_c">Be as specific as you like</label><textarea id="note_c" name="note" required maxlength={5000} placeholder="Make the price bigger, and use the photo of the terrace"></textarea></div>
-                <div class="row"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn" type="submit">Send changes</button></div>
-              </form>
-            </dialog>
-          </>
-        )}
-      </div>
+      {(props.notice.error || (props.notice.done && SAID[props.notice.done]) || props.replaced || (v && !latest)) && (
+        <div class="stack" style="margin-bottom:24px">
+          {props.notice.error && <div class="error" role="alert">{props.notice.error}</div>}
+          {props.notice.done && SAID[props.notice.done] && <div class="notice" role="status">{SAID[props.notice.done]}</div>}
+          {props.replaced && <div class="notice info">This round has been replaced. We'll send you a new link when the next one is ready.</div>}
+          {v && !latest && <p class="notice info">You're looking at an earlier round. <a href={path}>See the latest</a></p>}
+        </div>
+      )}
+      {!v && released.length === 0 ? (
+        <div class="empty"><Icon name="progress" size={28} /><p>We're working on this one. You'll get an email when it's ready for you.</p></div>
+      ) : (
+        /* On a computer the work sits beside the decision and stays in view. On a phone it all stacks, with the decision by the thumb. */
+        <div class={v ? 'review-page' : 'review-page one'}>
+          {v && (
+            <section class="stage-area">
+              <div class="section-head">
+                <h2>{round(v.id)}</h2>
+                {b.versions.length > 1 && (
+                  <nav class="versions" aria-label="Rounds">
+                    {b.versions.map((y) => <a href={`${path}?round=${roundOf(b.versions, y.id)}`} aria-current={y.id === v.id ? 'true' : undefined}>{round(y.id)}</a>)}
+                  </nav>
+                )}
+              </div>
+              {shown.length > 0 ? <Media files={shown} href={props.href} /> : !v.link_url && v.caption && <div class="card words"><p class="pre">{v.caption}</p></div>}
+              {v.link_url && <a class="btn ghost" href={v.link_url} target="_blank" rel="noopener noreferrer"><Icon name="go" />Open the live link</a>}
+            </section>
+          )}
+          <aside class="stack">
+            {deciding && (
+              <section class="card next t-yellow decide-card" aria-labelledby="decide-h">
+                <h2 id="decide-h">Happy with it?</h2>
+                <p class="soft">Approve it as it is, or tell us what to change.</p>
+                <div class="decide" role="group" aria-label="Your decision">
+                  <button class="btn yes" type="button" data-open="dlg-approve"><Icon name="check" />Approve</button>
+                  <button class="btn ghost" type="button" data-open="dlg-changes">Request changes</button>
+                </div>
+              </section>
+            )}
+            {released.length > 0 && (
+              <section class="card next t-green">
+                <h2>Your files</h2>
+                <ul class="files">
+                  {released.map((f) => (
+                    <li><span class="name">{f.name}<br /><span class="small muted nums">{fmtSize(f.size)}</span></span><a class="btn small" href={`${props.href(f)}?download=1`} aria-label={`Download ${f.name}`}><Icon name="download" size={16} />Download</a></li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {v?.caption && (shown.length > 0 || v.link_url) && (
+              <section class="card"><h2>Caption</h2><p class="pre soft">{v.caption}</p></section>
+            )}
+            {v && (props.canComment || b.decisions.length > 0) && (
+              <section class="card">
+                <h2>Feedback</h2>
+                <Thread comments={b.comments} decisions={b.decisions} label={round} empty="No comments yet." />
+                {props.canComment && (
+                  <form method="post" action={`${path}/comments`} class="fields">
+                    <input type="hidden" name="version_id" value={v.id} />
+                    <div><label for="body">Add a comment</label><textarea id="body" name="body" required maxlength={5000}></textarea><p class="help">A comment doesn't approve or reject anything.</p></div>
+                    <button class="btn ghost" type="submit">Send comment</button>
+                  </form>
+                )}
+              </section>
+            )}
+          </aside>
+        </div>
+      )}
+      {deciding && (
+        <>
+        <dialog id="dlg-approve" aria-labelledby="ha">
+          <form method="post" action={`${path}/decide`}>
+            <input type="hidden" name="version_id" value={v.id} /><input type="hidden" name="decision" value="approved" />
+            <h2 id="ha">Approve {d.title}?</h2>
+            <p class="soft">We'll prepare the final files from {round(v.id).toLowerCase()} exactly as you see it.</p>
+            <div><label for="note_a">Anything to add? (optional)</label><textarea id="note_a" name="note" maxlength={5000}></textarea></div>
+            <div class="row"><button class="btn ghost" type="button" data-close>Not yet</button><button class="btn yes" type="submit"><Icon name="check" />Approve</button></div>
+          </form>
+        </dialog>
+        <dialog id="dlg-changes" aria-labelledby="hc">
+          <form method="post" action={`${path}/decide`}>
+            <input type="hidden" name="version_id" value={v.id} /><input type="hidden" name="decision" value="changes" />
+            <h2 id="hc">What should we change?</h2>
+            <div><label for="note_c">Be as specific as you like</label><textarea id="note_c" name="note" required maxlength={5000} placeholder="Make the price bigger, and use the photo of the terrace"></textarea></div>
+            <div class="row"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn" type="submit">Send changes</button></div>
+          </form>
+        </dialog>
+        </>
+      )}
     </main>
   )
 }

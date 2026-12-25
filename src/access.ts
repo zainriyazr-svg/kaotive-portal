@@ -25,7 +25,7 @@ export function canHelp(u: User, d: Deliverable): boolean {
   return canWork(u, d) || (u.role === 'freelancer' && !d.cancelled_at && hasTask(u, d))
 }
 
-/** Freelancers see only their own tasks. Studio tasks (no deliverable) stay with owner and team. Clients see none. */
+/** Freelancers see only their own tasks. Reviewers don't see studio tasks (no deliverable). Clients see none. */
 export function canSeeTask(u: User, t: Task): boolean {
   if (isStudio(u)) return true
   if (u.role === 'reviewer') return !!t.deliverable_id
@@ -40,6 +40,10 @@ export function canSeeFile(u: User, d: Deliverable, f: FileRow, v: Version | nul
   if (u.role === 'reviewer') return f.category !== 'working'
   return true
 }
+
+/** Files on a studio task follow the task: whoever can tick it off can see and add them. */
+export const canSeeTaskFile = (u: User, t: Task, f: FileRow) => f.status === 'ready' && canTickTask(u, t)
+export const canDeleteTaskFile = (u: User, t: Task, f: FileRow) => canTickTask(u, t) && (isStudio(u) || f.uploaded_by === u.id)
 
 export function canDeleteFile(u: User, d: Deliverable, f: FileRow, v: Version | null): boolean {
   if (!(f.category === 'working' ? canHelp(u, d) : canWork(u, d)) || f.released_at) return false
