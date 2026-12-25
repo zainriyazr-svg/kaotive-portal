@@ -151,9 +151,9 @@ finance.get('/', async (c) => {
         <div class="card next" style="margin-bottom:32px"><h3>Finish setting up</h3><p class="soft">Add {setup.join(' and ').replace(/ and (?=.* and )/g, ', ')} so they show on your PDFs.</p><a class="btn" href="/finance/settings">Open settings</a></div>
       )}
       <div class="stats fin-stats">
-        <a class={`stat t-yellow ${open.length ? 'on' : ''}`} href="/finance/invoices?show=unpaid"><Icon name="clock" size={22} /><Sum rows={owed(open)} /><span>Waiting to be paid</span><Icon name="go" size={20} /></a>
-        <a class={`stat t-red ${late.length ? 'on' : ''}`} href="/finance/invoices?show=overdue"><Icon name="late" size={22} /><Sum rows={owed(late)} /><span>Overdue</span><Icon name="go" size={20} /></a>
-        <a class={`stat t-green ${income.length ? 'on' : ''}`} href="/finance/payments"><Icon name="approved" size={22} /><Sum rows={income} /><span>Received this month</span><Icon name="go" size={20} /></a>
+        <a class={`stat t-yellow ${open.length ? 'on' : ''}`} href="/finance/invoices?show=unpaid"><span class="stat-h"><Icon name="send" />Waiting to be paid</span><Sum rows={owed(open)} /></a>
+        <a class={`stat t-red ${late.length ? 'on' : ''}`} href="/finance/invoices?show=overdue"><span class="stat-h"><Icon name="late" />Overdue</span><Sum rows={owed(late)} /></a>
+        <a class={`stat t-green ${income.length ? 'on' : ''}`} href="/finance/payments"><span class="stat-h"><Icon name="approved" />Received this month</span><Sum rows={income} /></a>
       </div>
       <div class="stack wide">
         {late.length > 0 && <section><div class="section-head"><h2>Overdue</h2></div><DocRows rows={late} /></section>}
@@ -886,8 +886,8 @@ finance.get('/clients/:id', async (c) => {
       <div class="split">
         <div class="stack wide">
           <div class="stats fin-stats two">
-            <div class="stat"><Icon name="clock" size={22} /><Sum rows={open.map((i) => ({ currency: i.currency, n: i.balance }))} /><span>Owes now</span></div>
-            <div class="stat"><Icon name="approved" size={22} /><Sum rows={open.map((i) => ({ currency: i.currency, n: i.paid }))} /><span>Paid so far</span></div>
+            <div class="stat"><span class="stat-h"><Icon name="clock" />Owes now</span><Sum rows={open.map((i) => ({ currency: i.currency, n: i.balance }))} /></div>
+            <div class="stat"><span class="stat-h"><Icon name="approved" />Paid so far</span><Sum rows={open.map((i) => ({ currency: i.currency, n: i.paid }))} /></div>
           </div>
           <section><div class="section-head"><h2>Invoices</h2></div>{inv.length ? <DocRows rows={inv} hideClient /> : <Empty><p>No invoices yet.</p></Empty>}</section>
           {quotes.length > 0 && <section><div class="section-head"><h2>Quotes</h2></div><DocRows rows={quotes} hideClient /></section>}

@@ -8,24 +8,14 @@ export type Brand = 'studio' | 'portal'
 
 type NavItem = { href: string; label: string; icon: IconName; show: (u: User) => boolean }
 const STUDIO_NAV: NavItem[] = [
-  { href: '/', label: 'Work', icon: 'work', show: () => true },
-  { href: '/board', label: 'Board', icon: 'board', show: (u) => u.role !== 'freelancer' },
+  { href: '/', label: 'Tasks', icon: 'task', show: () => true },
   { href: '/clients', label: 'Clients', icon: 'clients', show: isStudio },
   { href: '/finance', label: 'Finance', icon: 'finance', show: (u) => u.role === 'owner' },
+  { href: '/team', label: 'Team', icon: 'team', show: (u) => u.role === 'owner' },
 ]
-// Used rarely, so on a phone it lives behind your initials instead of in the tab bar.
-const TEAM: NavItem = { href: '/team', label: 'Team', icon: 'team', show: (u) => u.role === 'owner' }
 const CLIENT_NAV: NavItem[] = [
   { href: '/', label: 'Home', icon: 'home', show: () => true },
   { href: '/onboarding', label: 'About you', icon: 'about', show: () => true },
-]
-
-const NEW: (Omit<NavItem, 'show'> & { help: string; owner?: boolean })[] = [
-  { href: '/d/new', label: 'Deliverable', help: 'A post, video or design the client approves', icon: 'image' },
-  { href: '/t/new', label: 'Task', help: 'A step for one of you', icon: 'task' },
-  { href: '/clients/new', label: 'Client', help: 'Once they have agreed', icon: 'clients' },
-  { href: '/finance/new?kind=quote', label: 'Quote', help: 'Turns into invoices when they accept', icon: 'quote', owner: true },
-  { href: '/finance/new?kind=invoice', label: 'Invoice', help: 'For work without a quote', icon: 'receipt', owner: true },
 ]
 
 export const initials = (name: string) => {
@@ -64,8 +54,8 @@ const StudioFrame = (props: { u: User; at?: string; children: Child }) => {
     <>
       <header class="side">
         <Word brand="studio" />
-        {studio && <button class="btn side-new" type="button" data-open="new"><Icon name="plus" />New</button>}
-        <nav class="side-nav" aria-label="Main"><Links items={TEAM.show(u) ? [...nav, TEAM] : nav} at={at} /></nav>
+        {studio && <a class="btn side-new" href="/d/new"><Icon name="plus" />New task</a>}
+        <nav class="side-nav" aria-label="Main"><Links items={nav} at={at} /></nav>
         <div class="me">
           <Avatar name={u.name} />
           <div class="me-name"><strong class="clip">{u.name}</strong><span class="small muted">{ROLE_LABEL[u.role]}</span></div>
@@ -77,24 +67,13 @@ const StudioFrame = (props: { u: User; at?: string; children: Child }) => {
       {nav.length > 1 && (
         <nav class="tabs" aria-label="Main">
           <Links items={nav.slice(0, half)} at={at} />
-          {studio && <button class="tab-new" type="button" data-open="new" aria-label="New"><Icon name="plus" size={24} /></button>}
+          {studio && <a class="tab-new" href="/d/new" aria-label="New task"><Icon name="plus" size={24} /></a>}
           <Links items={nav.slice(half)} at={at} />
         </nav>
-      )}
-      {studio && (
-        <dialog id="new" class="sheet" aria-labelledby="new-h">
-          <div class="row between"><h2 id="new-h">Add something new</h2><button class="icon-btn" type="button" data-close aria-label="Close"><Icon name="plus" /></button></div>
-          <ul class="choices">
-            {NEW.filter((n) => !n.owner || u.role === 'owner').map((n) => (
-              <li><a href={n.href}><span class="tile"><Icon name={n.icon} size={20} /></span><span><strong>{n.label}</strong><span class="small muted">{n.help}</span></span></a></li>
-            ))}
-          </ul>
-        </dialog>
       )}
       <dialog id="me" class="sheet" aria-labelledby="me-h">
         <div class="row between"><div class="row"><Avatar name={u.name} big /><div><h2 id="me-h">{u.name}</h2><span class="small muted">{ROLE_LABEL[u.role]}</span></div></div><button class="icon-btn" type="button" data-close aria-label="Close"><Icon name="plus" /></button></div>
         <div class="stack tight">
-          {TEAM.show(u) && <a class="btn ghost block" href={TEAM.href}><Icon name={TEAM.icon} />{TEAM.label}</a>}
           <LogOut />
         </div>
       </dialog>

@@ -8,6 +8,7 @@ import { Layout, Title } from '../layout'
 import { Icon } from '../icons'
 import { Chip, Due, HOLD_LABEL, Person, STAGE_LOOK, StageBar, StagePill, Thread, VersionBody } from '../ui'
 import { notify } from '../notify'
+import { previewKind } from '../storage'
 import { backTo, fmtSize, fmtTime, isHttpUrl, now, pick, str, today, TYPES, ymd } from '../util'
 import { isHeld } from '../finance/store'
 import { assigneeOptions, DetailFields, readDetails } from './work'
@@ -44,8 +45,8 @@ const DONE: Record<string, string> = {
   recorded: 'Recorded.',
   delivered: 'Delivered. The client can download the released files.',
   comment: 'Comment added.',
-  task: 'Task saved.',
-  removed: 'Task deleted.',
+  task: 'Step saved.',
+  removed: 'Step deleted.',
 }
 
 deliverables.get('/:id', async (c) => {
@@ -77,7 +78,7 @@ deliverables.get('/:id', async (c) => {
   ])
   const vLabel = (id: string | null) => {
     const y = b.versions.find((q) => q.id === id)
-    return y ? `v${y.number}` : 'Brief'
+    return y ? `v${y.number}` : 'Before v1'
   }
   const drafting = work && (d.stage === 'todo' || d.stage === 'in_progress')
   const draft = latest && !latest.submitted_at ? latest : null
@@ -87,7 +88,7 @@ deliverables.get('/:id', async (c) => {
       <main id="main">
         <div class="head">
           <div class="crumbs">
-            {studio ? <a href={`/clients/${d.client_id}`}>{d.client_name}</a> : <a href="/">Work</a>}
+            {studio ? <a href={`/clients/${d.client_id}`}>{d.client_name}</a> : <a href="/">Tasks</a>}
             {user.role !== 'freelancer' && <a href={`/p/${d.project_id}`}>{d.project_name}</a>}
           </div>
           <div class="head-row"><Title>{d.title}</Title></div>
@@ -154,14 +155,14 @@ deliverables.get('/:id', async (c) => {
 
           <aside class="stack">
             {studio && !d.cancelled_at && <NextStep d={d} held={held} owner={user.role === 'owner'} latest={latest} b={b} finals={finals} links={links} portal={c.env.PORTAL_URL} />}
-            {d.brief && <div class="card"><h3>Brief</h3><p class="pre soft">{d.brief}</p></div>}
+            {d.brief && <div class="card"><h3>Description</h3><p class="pre soft">{d.brief}</p></div>}
 
             {(d.stage === 'approved' || d.stage === 'delivered' || finals.length > 0) && (
-              <FileCard title="Final files" help="Clean exports for the client. They can only download them once you deliver." files={finals} user={user} d={d} versions={b.versions}
+              <FileCard title="Final files" help="Clean exports for the client. They can only download them once you deliver." files={finals} d={d} canDelete={(f) => canDeleteFile(user, d, f, null)}
                 upload={studio && !d.cancelled_at ? 'final' : undefined} />
             )}
             {user.role !== 'reviewer' && (
-              <FileCard title="Working files" help="PSD, AI, footage and other source files. Never shown to the client." files={working} user={user} d={d} versions={b.versions}
+              <FileCard title="Team files" help="References, PSD, AI, footage. Never shown to the client." files={working} d={d} canDelete={(f) => canDeleteFile(user, d, f, null)}
                 upload={canHelp(user, d) ? 'working' : undefined} />
             )}
 
@@ -183,10 +184,10 @@ deliverables.get('/:id', async (c) => {
                   </form>
                 </details>
                 {d.cancelled_at ? (
-                  <form method="post" action={`/d/${d.id}/restore`}><button class="btn ghost block" type="submit">Restore this deliverable</button></form>
+                  <form method="post" action={`/d/${d.id}/restore`}><button class="btn ghost block" type="submit">Restore this task</button></form>
                 ) : d.stage !== 'delivered' && (
                   <details>
-                    <summary>Cancel deliverable</summary>
+                    <summary>Cancel task</summary>
                     <form method="post" action={`/d/${d.id}/cancel`} class="fields">
                       <p class="help" style="margin-top:0">It's hidden from the client and kept in the history. You can restore it.</p>
                       <div><label for="cancel_reason">Reason</label><input id="cancel_reason" name="reason" required maxlength={500} /></div>
@@ -219,9 +220,9 @@ const CommentForm = (props: { d: Deliverable; v: Version | null; visibility: 'in
   </form>
 )
 
-const DropZone = (props: { d: Deliverable; category: string; title: string; help: string }) => (
+const DropZone = (props: { d?: Deliverable; task?: string; category: string; title: string; help: string }) => (
   <div>
-    <div class="drop" data-upload={props.d.id} data-category={props.category}>
+    <div class="drop" data-upload data-deliverable={props.d?.id} data-task={props.task} data-category={props.category}>
       <Icon name="upload" size={22} /><strong>{props.title}</strong>{props.help}
       <input type="file" multiple aria-label={props.title} />
     </div>
@@ -253,20 +254,24 @@ const DraftEditor = (props: { d: Deliverable; draft: Version | null; files: File
   )
 }
 
-const FileCard = (props: { title: string; help: string; files: FileRow[]; user: User; d: Deliverable; versions: Version[]; upload?: string }) => (
+/** Files on a deliverable (pass `d`) or on a studio task (pass `task`). */
+export const FileCard = (props: { title: string; help: string; files: FileRow[]; d?: Deliverable; task?: string; canDelete: (f: FileRow) => boolean; upload?: string }) => (
   <div class="card">
     <div><h3>{props.title}</h3><p class="help">{props.help}</p></div>
     {props.files.length > 0 && (
       <ul class="files">
         {props.files.map((f) => (
           <li>
+            {previewKind(f.mime) === 'image' && f.size < 3e6
+              ? <a class="tile" href={`/files/${f.id}`} target="_blank" rel="noopener" aria-label={`Look at ${f.name}`}><img src={`/files/${f.id}`} alt="" loading="lazy" /></a>
+              : <span class="tile"><Icon name="file" size={20} /></span>}
             <span class="name"><a href={`/files/${f.id}?download=1`}>{f.name}</a><br /><span class="small muted nums">{fmtSize(f.size)}{f.released_at ? ' · released' : ''}</span></span>
-            {canDeleteFile(props.user, props.d, f, null) && <DeleteFile f={f} />}
+            {props.canDelete(f) && <DeleteFile f={f} />}
           </li>
         ))}
       </ul>
     )}
-    {props.upload && <DropZone d={props.d} category={props.upload} title="Add files" help="Drop here or tap to choose" />}
+    {props.upload && <DropZone d={props.d} task={props.task} category={props.upload} title="Add files" help="Drop here or tap to choose" />}
     {!props.upload && props.files.length === 0 && <p class="small muted">None yet.</p>}
   </div>
 )
@@ -355,7 +360,7 @@ const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest
       <div class={`card next t-${STAGE_LOOK[d.stage].tone}`}>
         <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Next step</p>
         <h3>{asked?.decision === 'changes' && asked.version_id === v?.id ? `${asked.by_name} asked for changes` : v && !isLocked ? 'Finish the draft and submit it' : 'Upload a version'}</h3>
-        {!d.assignee_id && !d.external_name && <form method="post" action={`${url}/take`}><button class="btn ghost block" type="submit">Assign to me</button></form>}
+        {!d.assignee_id && !d.external_name && <form method="post" action={`${url}/take`}><button class="btn block" type="submit"><Icon name="take" />Take it</button></form>}
       </div>
     )
   }

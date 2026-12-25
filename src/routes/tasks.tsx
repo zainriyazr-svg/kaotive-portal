@@ -1,15 +1,17 @@
 import { Hono, type Context } from 'hono'
 import type { AppEnv, Deliverable, Task, User } from '../types'
 import { requireInternal, requireStudio } from '../auth'
-import { canSeeTask, canTickTask, isStudio } from '../access'
-import { getDeliverable, getTask, listTasks, logEvent } from '../data'
+import { canDeleteTaskFile, canSeeTask, canTickTask, isStudio } from '../access'
+import { getDeliverable, getTask, listTasks, logEvent, taskFiles } from '../data'
 import { newId } from '../crypto'
 import { Layout, Title } from '../layout'
 import { Icon } from '../icons'
 import { Chip, Due, HoldChip, Person } from '../ui'
 import { notify } from '../notify'
+import { removeFile } from '../storage'
 import { backTo, fmtTime, str, ymd } from '../util'
 import { assigneeOptions, PersonFields, readPerson } from './work'
+import { FileCard } from './deliverable'
 
 type People = { id: string; name: string; role: string }[]
 
@@ -28,7 +30,7 @@ export const TickButton = (props: { t: Task; back: string }) => (
 export const TakeButton = (props: { href: string; title: string; back: string }) => (
   <form method="post" action={`${props.href}/take`}>
     <input type="hidden" name="back" value={props.back} />
-    <button class="btn ghost small" type="submit" aria-label={`Assign to me: ${props.title}`}>Assign to me</button>
+    <button class="btn small" type="submit" aria-label={`Take it: ${props.title}`}><Icon name="take" size={16} />Take it</button>
   </form>
 )
 
@@ -36,10 +38,10 @@ const TaskFields = (props: { t?: Partial<Task>; people: People }) => {
   const t = props.t ?? {}
   return (
     <>
-      <div><label for="t_title">Task <span class="req">*</span></label><input id="t_title" name="title" required maxlength={160} value={t.title} placeholder="Write the caption" /></div>
+      <div><label for="t_title">What needs doing <span class="req">*</span></label><input id="t_title" name="title" required maxlength={160} value={t.title} placeholder="Write the caption" /></div>
       <PersonFields id="t_" value={t} people={props.people} />
       <div><label for="t_due_on">Due date</label><input id="t_due_on" name="due_on" type="date" value={t.due_on ?? ''} /></div>
-      <div><label for="t_note">Note</label><textarea id="t_note" name="note" maxlength={5000}>{t.note ?? ''}</textarea></div>
+      <div><label for="t_note">Description</label><textarea id="t_note" name="note" maxlength={5000}>{t.note ?? ''}</textarea></div>
     </>
   )
 }
@@ -51,7 +53,7 @@ export const TaskSection = (props: { d: Deliverable; tasks: Task[]; people: Peop
   const done = tasks.filter((t) => t.done_at).length
   return (
     <section id="tasks">
-      <div class="section-head"><h2>{user.role === 'freelancer' ? 'Your tasks' : 'Tasks'}</h2>{tasks.length > 0 && <span class="small muted nums">{done} of {tasks.length} done</span>}</div>
+      <div class="section-head"><h2>{user.role === 'freelancer' ? 'Your steps' : 'Steps'}</h2>{tasks.length > 0 && <span class="small muted nums">{done} of {tasks.length} done</span>}</div>
       {tasks.length > 0 ? (
         <ul class="list">
           {tasks.map((t) => (
@@ -71,12 +73,12 @@ export const TaskSection = (props: { d: Deliverable; tasks: Task[]; people: Peop
       ) : <p class="small muted">Optional. Split bigger work into steps, like copy, design and animation. The client never sees these.</p>}
       {isStudio(user) && !d.cancelled_at && (
         <details class="adder">
-          <summary><Icon name="plus" />Add a task</summary>
+          <summary><Icon name="plus" />Add a step</summary>
           <form method="post" action="/t" class="card fields">
             <input type="hidden" name="deliverable_id" value={d.id} />
             <input type="hidden" name="back" value={back} />
             <TaskFields people={people} />
-            <button class="btn" type="submit">Add task</button>
+            <button class="btn" type="submit">Add step</button>
           </form>
         </details>
       )}
@@ -95,40 +97,13 @@ async function load(c: Ctx): Promise<{ t: Task; user: User } | null> {
 }
 const place = (t: Task) => (t.deliverable_title ? `${t.deliverable_title} (${t.client_name})` : 'the studio')
 
-const tellAssignee = (c: Ctx, t: Task) =>
+export const tellAssignee = (c: Ctx, t: Task) =>
   notify(c, { id: '', client_id: '', assignee_id: t.assignee_id }, ['assignee'], {
     subject: `New task: ${t.title}`, line: `${c.get('user')!.name} gave you the task "${t.title}" for ${place(t)}.`, quote: t.note, path: `/t/${t.id}`,
   })
 
-tasks.get('/new', requireStudio, async (c) => {
-  const [people, work] = await Promise.all([
-    assigneeOptions(c.env),
-    c.env.DB.prepare(
-      `SELECT d.id, d.title, c.name AS client FROM deliverables d JOIN projects p ON p.id = d.project_id JOIN clients c ON c.id = p.client_id
-       WHERE d.cancelled_at IS NULL AND d.stage != 'delivered' ORDER BY c.name, d.title`,
-    ).all<{ id: string; title: string; client: string }>().then((r) => r.results),
-  ])
-  const error = c.req.query('error')
-  return c.html(
-    <Layout title="New task" user={c.get('user')} at="/">
-      <main id="main" class="narrow">
-        <div class="head"><div class="crumbs"><a href="/">Work</a></div><Title>New task</Title></div>
-        <form method="post" action="/t" class="card fields">
-          {error && <div class="error" role="alert">{error}</div>}
-          <div>
-            <label for="deliverable_id">Part of</label>
-            <select id="deliverable_id" name="deliverable_id">
-              <option value="">Nothing, it's a studio task</option>
-              {work.map((d) => <option value={d.id}>{d.client}: {d.title}</option>)}
-            </select>
-          </div>
-          <TaskFields people={people} />
-          <button class="btn" type="submit">Add task</button>
-        </form>
-      </main>
-    </Layout>,
-  )
-})
+// There is one form for everything new. This keeps old links working.
+tasks.get('/new', requireStudio, (c) => c.redirect('/d/new'))
 
 tasks.post('/', requireStudio, async (c) => {
   const user = c.get('user')!
@@ -137,14 +112,14 @@ tasks.post('/', requireStudio, async (c) => {
   const d = did ? await getDeliverable(c.env, did) : null
   if (did && (!d || d.cancelled_at)) return c.notFound()
   const title = str(f.title, 160)
-  if (!title) return c.redirect(backTo(f.back, '/t/new', { error: 'Give the task a name.' }))
+  if (!title) return c.redirect(backTo(f.back, '/d/new', { error: 'Give the task a name.' }))
   const who = await readPerson(c.env, f)
   const id = newId('t')
   await c.env.DB.batch([
     c.env.DB.prepare('INSERT INTO tasks (id, deliverable_id, title, note, assignee_id, external_name, due_on, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(id, d?.id ?? null, title, str(f.note, 5000), who.assignee_id, who.external_name, ymd(f.due_on), user.id),
     // Freelancers can read the activity list, so it never names a task.
-    ...(d ? [logEvent(c.env, d.id, user.name, 'added a task')] : []),
+    ...(d ? [logEvent(c.env, d.id, user.name, 'added a step')] : []),
   ])
   if (who.assignee_id) tellAssignee(c, (await getTask(c.env, id))!)
   return c.redirect(backTo(f.back, '/', { done: 'task' }))
@@ -155,15 +130,16 @@ tasks.get('/:id', async (c) => {
   if (!x) return c.notFound()
   const { t, user } = x
   const studio = isStudio(user)
+  const files = t.deliverable_id ? [] : await taskFiles(c.env, t.id)
   const error = c.req.query('error')
   return c.html(
     <Layout title={t.title} user={user} at="/">
       <main id="main" class="narrow">
         <div class="head">
-          <div class="crumbs"><a href="/">Work</a>{t.deliverable_id && <a href={`/d/${t.deliverable_id}`}>{t.deliverable_title}</a>}</div>
+          <div class="crumbs"><a href="/">Tasks</a>{t.deliverable_id && <a href={`/d/${t.deliverable_id}`}>{t.deliverable_title}</a>}</div>
           <Title>{t.title}</Title>
           <div class="row">
-            {t.done_at ? <Chip tone="green" icon="approved">Done</Chip> : t.hold ? <HoldChip hold={t.hold} /> : <Chip icon="todo">Task to do</Chip>}
+            {t.done_at ? <Chip tone="green" icon="approved">Done</Chip> : t.hold ? <HoldChip hold={t.hold} /> : <Chip icon="todo">To do</Chip>}
             <span class="small soft"><Person name={t.assignee_name ?? t.external_name} /></span>
             <TaskDue t={t} />
             {t.client_name && <span class="small muted">{t.client_name}</span>}
@@ -172,8 +148,8 @@ tasks.get('/:id', async (c) => {
         <div class="stack">
           {error && <div class="error" role="alert">{error}</div>}
           {c.req.query('done') === 'task' && <div class="notice" role="status">Task saved.</div>}
-          {t.cancelled_at && <div class="error">The deliverable this belongs to was cancelled.</div>}
-          {t.note && <div class="card"><h3>Note</h3><p class="pre soft">{t.note}</p></div>}
+          {t.cancelled_at && <div class="error">The work this belongs to was cancelled.</div>}
+          {t.note && <div class="card"><h3>Description</h3><p class="pre soft">{t.note}</p></div>}
           <div class="row">
             {canTickTask(user, t) && (
               <form method="post" action={`/t/${t.id}/${t.done_at ? 'reopen' : 'done'}`}>
@@ -182,10 +158,13 @@ tasks.get('/:id', async (c) => {
               </form>
             )}
             {studio && !t.done_at && !t.assignee_id && !t.external_name && (
-              <form method="post" action={`/t/${t.id}/take`}><button class="btn ghost" type="submit">Assign to me</button></form>
+              <form method="post" action={`/t/${t.id}/take`}><button class="btn ghost" type="submit"><Icon name="take" />Take it</button></form>
             )}
             {t.done_at && <span class="small muted">Finished {fmtTime(t.done_at)}</span>}
           </div>
+          {!t.deliverable_id && canTickTask(user, t) && (
+            <FileCard title="Files" help="References, documents, anything needed to get it done." files={files} task={t.id} canDelete={(f) => canDeleteTaskFile(user, t, f)} upload="working" />
+          )}
           {studio && (
             <div class="card">
               <details>
@@ -243,16 +222,18 @@ tasks.post('/:id/:state{done|reopen}', async (c) => {
   const r = await c.env.DB.prepare(
     done ? 'UPDATE tasks SET done_at = unixepoch(), done_by = ? WHERE id = ? AND done_at IS NULL' : 'UPDATE tasks SET done_at = NULL, done_by = NULL WHERE id = ? AND done_at IS NOT NULL',
   ).bind(...(done ? [user.id, t.id] : [t.id])).run()
-  if (r.meta.changes && t.deliverable_id) await logEvent(c.env, t.deliverable_id, user.name, done ? 'finished a task' : 'reopened a task').run()
+  if (r.meta.changes && t.deliverable_id) await logEvent(c.env, t.deliverable_id, user.name, done ? 'finished a step' : 'reopened a step').run()
   return c.redirect(backTo(back, `/t/${t.id}`, done ? { ticked: t.id } : {}))
 })
 
 tasks.post('/:id/delete', requireStudio, async (c) => {
   const x = await load(c)
   if (!x) return c.notFound()
+  const { results: kept } = await c.env.DB.prepare('SELECT storage_key, upload_id FROM files WHERE task_id = ?').bind(x.t.id).all<{ storage_key: string; upload_id: string | null }>()
+  for (const f of kept) await removeFile(c.env, f.storage_key, f.upload_id)
   await c.env.DB.batch([
     c.env.DB.prepare('DELETE FROM tasks WHERE id = ?').bind(x.t.id),
-    ...(x.t.deliverable_id ? [logEvent(c.env, x.t.deliverable_id, x.user.name, 'deleted a task')] : []),
+    ...(x.t.deliverable_id ? [logEvent(c.env, x.t.deliverable_id, x.user.name, 'deleted a step')] : []),
   ])
   return c.redirect(backTo(null, x.t.deliverable_id ? `/d/${x.t.deliverable_id}#tasks` : '/', { done: 'removed' }))
 })

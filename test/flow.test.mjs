@@ -57,8 +57,8 @@ class Person {
     const to = new URL(r.headers.get('location') ?? '/', BASE)
     return { status: r.status, path: to.pathname, done: to.searchParams.get('done'), error: to.searchParams.get('error'), text: await r.text(), q: to.searchParams }
   }
-  async upload(deliverable, category, name, bytes) {
-    const start = await this.req('/files', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ deliverable, category, name, size: bytes.length }) })
+  async upload(to, category, name, bytes) {
+    const start = await this.req('/files', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(typeof to === 'string' ? { deliverable: to } : to), category, name, size: bytes.length }) })
     const j = await start.json()
     if (!start.ok) return { status: start.status, error: j.error }
     for (let n = 1; (n - 1) * j.partSize < bytes.length; n++) {
@@ -261,7 +261,7 @@ test('tasks: assign, take, mark done, undo', async () => {
 
   // The dashboard
   let home = await P.team.page('/')
-  for (const s of ['TASKOPEN', 'STUDIOTASK', 'Who has what', 'Nobody has these yet']) assert.ok(home.includes(s), s)
+  for (const s of ['TASKOPEN', 'STUDIOTASK', 'Who has what', 'Up for grabs', 'Take it']) assert.ok(home.includes(s), s)
   assert.ok((await P.team.page('/?view=overdue')).includes('TASKCOPY'))
   assert.ok(!(await P.team.page('/?view=today')).includes('TASKCOPY'))
   assert.ok((await P.team.page('/?who=free2')).includes('TASKCOPY'))
@@ -271,7 +271,7 @@ test('tasks: assign, take, mark done, undo', async () => {
   assert.equal((await P.team.post(`/t/${open}/take`, { back: '/' })).error, null)
   assert.equal((await P.owner.post(`/t/${open}/take`, { back: '/' })).error, 'Someone already has this one.')
   assert.equal(row(open).assignee_id, 'team')
-  const work = await make('Up for grabs')
+  const work = await make('Free work')
   const took = await P.team.post(`/d/${work}/take`, { back: '/?view=unassigned' })
   assert.equal(took.path, '/')
   assert.equal(sql(`SELECT assignee_id FROM deliverables WHERE id='${work}'`)[0].assignee_id, 'team')
@@ -298,7 +298,7 @@ test('tasks: who can see and do what', async () => {
 
   // Clients never see tasks
   assert.ok(!/TASK/.test(await P.a.page(`/d/${d}`)) && !/TASK/.test(await P.a.page('/')))
-  for (const p of [`/t/${copy.id}`, '/t/new']) assert.equal(await P.a.status(p), 404, p)
+  for (const p of [`/t/${copy.id}`, '/t/new', '/d/new']) assert.equal(await P.a.status(p), 404, p)
   assert.equal((await P.a.post(`/t/${copy.id}/done`)).status, 404)
   assert.equal((await P.a.post('/t', { title: 'x' })).status, 404)
 
@@ -336,17 +336,68 @@ test('tasks: who can see and do what', async () => {
   assert.equal(id('TASKOPEN'), undefined)
 })
 
-test('board: one column per stage, for the studio and the reviewer only', async () => {
+test('tabs and board: my tasks, all tasks, filters, the same work as columns', async () => {
   const d = await make('BOARDCARD', { assignee_id: 'team' })
-  const page = await P.team.page('/board')
-  for (const s of ['BOARDCARD', 'Brief', 'Internal review', 'Client review', 'Approved']) assert.ok(page.includes(s), s)
-  assert.ok((await P.team.page('/board?show=mine')).includes('BOARDCARD'))
-  assert.ok(!(await P.owner.page('/board?show=mine')).includes('BOARDCARD'))
-  assert.ok((await P.team.page('/board?client=ca')).includes('BOARDCARD'))
-  assert.ok((await P.rev.page('/board')).includes('BOARDCARD'))
-  for (const who of ['free', 'a', 'b']) assert.equal(await P[who].status('/board'), 404, who)
+  const page = await P.team.page('/?tab=all&as=board')
+  for (const s of ['BOARDCARD', 'To do', 'Internal review', 'Client review', 'Approved']) assert.ok(page.includes(s), s)
+  assert.ok((await P.team.page('/')).includes('BOARDCARD'))
+  assert.ok((await P.team.page('/?as=board')).includes('BOARDCARD'))
+  assert.ok(!(await P.owner.page('/?as=board')).includes('BOARDCARD'), 'the board on My tasks holds only mine')
+  assert.ok((await P.owner.page('/?tab=all')).includes('BOARDCARD'))
+  assert.ok((await P.team.page('/?client=Reef+Cafe&as=board')).includes('BOARDCARD'))
+  assert.ok(!(await P.team.page('/?who=owner')).includes('BOARDCARD'))
+  assert.ok((await P.rev.page('/?as=board')).includes('BOARDCARD'))
+  // Asking for everything never shows a freelancer or client more than their own
+  for (const who of ['free', 'a', 'b']) {
+    const own = await P[who].page('/?tab=all&as=board&who=team')
+    assert.ok(!own.includes('class="columns"'), who)
+    if (who !== 'a') assert.ok(!own.includes('BOARDCARD'), who)
+  }
   await P.team.post(`/d/${d}/cancel`, { reason: 'Stopped' })
-  assert.ok(!(await P.team.page('/board')).includes('BOARDCARD'))
+  assert.ok(!(await P.team.page('/?tab=all&as=board')).includes('BOARDCARD'))
+})
+
+test('new task form: client work or a studio task, with files', async () => {
+  const form = await P.team.page('/d/new')
+  for (const s of ['Description', 'Drop files here', 'Anyone can take it', 'Reef Cafe']) assert.ok(form.includes(s), s)
+  assert.equal((await P.team.post('/d', { title: 'x' })).status, 404, 'it has to be for someone')
+  assert.equal((await P.team.post('/d', { title: 'x', project_id: 'nope' })).status, 404)
+  assert.ok((await P.team.post('/d', { title: ' ', project_id: 'studio' })).error)
+
+  // As the page sends it when files are attached
+  const send = async (f) => {
+    const r = await P.team.req('/d', { method: 'POST', headers: { Accept: 'application/json' }, body: new URLSearchParams(f) })
+    return { status: r.status, ...(await r.json()) }
+  }
+  assert.equal((await send({ title: '', project_id: 'studio' })).status, 400)
+  const work = await send({ title: 'WITHFILES', project_id: project, type: 'reel', brief: 'BRIEFTEXT', assignee_id: '', external_name: 'Left over' })
+  assert.deepEqual(sql(`SELECT type, brief, assignee_id, external_name FROM deliverables WHERE id='${work.deliverable}'`)[0], { type: 'reel', brief: 'BRIEFTEXT', assignee_id: null, external_name: null })
+  const ref = await P.team.upload(work.deliverable, 'working', 'reference.png', PNG)
+  assert.ok((await P.team.page(work.url)).includes('reference.png'))
+  assert.equal(await P.a.status(`/files/${ref.id}`), 404)
+  assert.ok(!/reference\.png|BRIEFTEXT/.test(await P.a.page(work.url)))
+
+  const job = await send({ title: 'STUDIOJOB', project_id: 'studio', brief: 'JOBTEXT', assignee_id: 'external', external_name: 'Ibrahim' })
+  assert.deepEqual(sql(`SELECT deliverable_id, note, external_name FROM tasks WHERE id='${job.task}'`)[0], { deliverable_id: null, note: 'JOBTEXT', external_name: 'Ibrahim' })
+  const f = await P.team.upload({ task: job.task }, 'final', 'receipt.png', PNG)
+  assert.equal(f.status, 200)
+  assert.equal(sql(`SELECT category FROM files WHERE id='${f.id}'`)[0].category, 'working')
+  assert.ok((await P.owner.page(job.url)).includes('receipt.png'))
+  assert.equal(await P.owner.status(`/files/${f.id}`), 200)
+  for (const who of ['rev', 'free2', 'a', 'b']) {
+    assert.equal(await P[who].status(`/files/${f.id}`), 404, who)
+    assert.equal((await P[who].upload({ task: job.task }, 'working', 'x.png', PNG)).status, 404, who)
+    assert.equal((await P[who].post(`/files/${f.id}/delete`)).status, 404, who)
+    assert.equal((await P[who].post('/d', { title: 'x', project_id: 'studio' })).status, 404, who)
+  }
+  // Given to a freelancer, they can open its files and add their own, but not delete ours
+  await P.team.post(`/t/${job.task}`, { title: 'STUDIOJOB', assignee_id: 'free2' })
+  assert.equal(await P.free2.status(`/files/${f.id}`), 200)
+  assert.equal((await P.free2.upload({ task: job.task }, 'working', 'done.png', PNG)).status, 200)
+  assert.equal((await P.free2.post(`/files/${f.id}/delete`)).status, 404)
+  await P.team.post(`/t/${job.task}/delete`)
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM files WHERE task_id='${job.task}'`)[0].n, 0)
+  assert.equal(await P.team.status(`/files/${f.id}`), 404)
 })
 
 test('cancelled work and removed people lose access', async () => {

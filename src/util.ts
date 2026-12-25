@@ -62,7 +62,7 @@ export function backTo(back: unknown, fallback: string, q: { error?: string; don
 }
 
 export const STAGES: { id: Stage; label: string }[] = [
-  { id: 'todo', label: 'Brief' },
+  { id: 'todo', label: 'To do' },
   { id: 'in_progress', label: 'In progress' },
   { id: 'internal_review', label: 'Internal review' },
   { id: 'client_review', label: 'Client review' },

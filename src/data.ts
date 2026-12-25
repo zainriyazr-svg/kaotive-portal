@@ -33,6 +33,22 @@ export const listTasks = (env: Env, where: string, binds: unknown[] = []) =>
   env.DB.prepare(`${T_SELECT} WHERE ${where} ORDER BY t.done_at IS NOT NULL, t.due_on IS NULL, t.due_on, t.created_at`)
     .bind(...binds).all<Task>().then((r) => r.results)
 
+export const taskFiles = (env: Env, id: string) =>
+  env.DB.prepare("SELECT * FROM files WHERE task_id = ? AND status = 'ready' ORDER BY created_at, name").bind(id).all<FileRow>().then((r) => r.results)
+
+/** The newest artwork of each open deliverable, for the small previews in lists. Only pictures light enough for a phone. */
+export async function covers(env: Env, assignee?: string): Promise<Map<string, string>> {
+  const { results } = await env.DB.prepare(
+    `SELECT f.id, f.deliverable_id AS d FROM files f JOIN versions v ON v.id = f.version_id JOIN deliverables d ON d.id = f.deliverable_id
+     WHERE d.cancelled_at IS NULL AND d.stage != 'delivered' AND f.status = 'ready' AND f.mime LIKE 'image/%' AND f.size < 3000000
+       ${assignee ? 'AND d.assignee_id = ?' : ''}
+     ORDER BY v.number DESC, f.created_at, f.name`,
+  ).bind(...(assignee ? [assignee] : [])).all<{ id: string; d: string }>()
+  const out = new Map<string, string>()
+  for (const f of results) if (!out.has(f.d)) out.set(f.d, f.id)
+  return out
+}
+
 export type Bundle = { versions: Version[]; files: FileRow[]; comments: Comment[]; decisions: Decision[] }
 
 export async function loadBundle(env: Env, id: string): Promise<Bundle> {

@@ -21,7 +21,7 @@ export const STAGE_LOOK: Record<Stage, { tone: Tone; icon: IconName }> = {
   approved: { tone: 'green', icon: 'approved' },
   delivered: { tone: 'green', icon: 'delivered' },
 }
-const TYPE_ICON: Record<string, IconName> = {
+export const TYPE_ICON: Record<string, IconName> = {
   static: 'image', carousel: 'layers', story: 'story', reel: 'film', motion: 'motion', branding: 'branding', web: 'web', photo: 'photo', print: 'print',
 }
 export const TypeTile = (props: { type: string }) => <span class="tile"><Icon name={TYPE_ICON[props.type] ?? 'file'} size={20} /></span>

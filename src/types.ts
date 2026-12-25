@@ -92,7 +92,9 @@ export type Version = {
 
 export type FileRow = {
   id: string
-  deliverable_id: string
+  /** Every file belongs to a deliverable, or to a studio task that has none. */
+  deliverable_id: string | null
+  task_id: string | null
   version_id: string | null
   category: 'review' | 'working' | 'final'
   name: string
