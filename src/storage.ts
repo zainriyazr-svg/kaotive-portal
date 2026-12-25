@@ -28,6 +28,11 @@ export async function startUpload(env: Env, key: string, mime: string): Promise<
   return up.uploadId
 }
 
+/** For small files that arrive in one piece. */
+export async function putFile(env: Env, key: string, body: ArrayBuffer, mime: string) {
+  await env.FILES.put(key, body, { httpMetadata: { contentType: mime } })
+}
+
 export async function putPart(env: Env, key: string, uploadId: string, part: number, body: ReadableStream): Promise<string> {
   return (await env.FILES.resumeMultipartUpload(key, uploadId).uploadPart(part, body)).etag
 }

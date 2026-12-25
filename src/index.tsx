@@ -18,6 +18,7 @@ import { files } from './routes/files'
 import { share } from './routes/share'
 import { team } from './routes/team'
 import { finance } from './routes/finance'
+import { expenses } from './routes/expenses'
 import { financeDaily } from './finance/daily'
 
 const app = new Hono<AppEnv>()
@@ -150,6 +151,7 @@ app.route('/t', tasks)
 app.route('/files', files)
 app.route('/r', share)
 app.route('/team', team)
+app.route('/finance/expenses', expenses)
 app.route('/finance', finance)
 
 app.get('/health', (c) => c.json({ ok: true }))

@@ -1,6 +1,8 @@
 import type { Env } from '../types'
 import { newId } from '../crypto'
+import { putFile, removeFile } from '../storage'
 import { addDays, today } from '../util'
+import type { Qr } from './qr'
 import { lineAmount, nextMonth, share, split, totals, type Currency, type Discount, type LineInput, type Step } from './money'
 
 export type Kind = 'quote' | 'invoice' | 'credit'
@@ -21,12 +23,14 @@ export type Payment = {
   id: string; invoice_id: string; kind: 'payment' | 'refund'; number: string | null; amount: number; paid_on: string; method: string
   reference: string | null; balance_after: number; sent_at: number | null; void_at: number | null; void_reason: string | null; created_at: number
 }
+export type Slip = { id: string; payment_id: string; name: string; mime: string; size: number; storage_key: string }
 export type Settings = {
   business_name: string; address: string; email: string; phone: string; tin: string; bank_mvr: string; bank_usd: string
   gst_registered: number; gst_bp: number; quote_days: number; invoice_days: number; quote_terms: string; invoice_terms: string
+  website: string; tagline: string; pay_qr: string | null; pay_qr_bits: string | null
 }
 export type Billing = { client_id: string; name: string; phone: string | null; legal_name: string | null; attention: string | null; address: string | null; tin: string | null; email: string | null; currency: Currency; invoice_days: number | null }
-export type Seller = { name: string; address: string; email: string; phone: string; tin: string; bank_mvr: string; bank_usd: string }
+export type Seller = { name: string; address: string; email: string; phone: string; tin: string; bank_mvr: string; bank_usd: string; website?: string; tagline?: string; qr?: Qr | null }
 export type Buyer = { name: string; attention: string | null; address: string | null; tin: string | null; email: string | null }
 export type Retainer = { id: string; client_id: string; client_name: string; title: string; detail: string | null; currency: Currency; amount: number; next_on: string; day: number; active: number }
 
@@ -74,7 +78,8 @@ export function stateOf(d: Doc | Invoice): State {
 }
 
 // ---------- Copies frozen onto issued documents ----------
-export const sellerOf = (s: Settings): Seller => ({ name: s.business_name, address: s.address, email: s.email, phone: s.phone, tin: s.tin, bank_mvr: s.bank_mvr, bank_usd: s.bank_usd })
+export const sellerOf = (s: Settings): Seller => ({ name: s.business_name, address: s.address, email: s.email, phone: s.phone, tin: s.tin, bank_mvr: s.bank_mvr, bank_usd: s.bank_usd,
+  website: s.website, tagline: s.tagline, qr: s.pay_qr_bits ? JSON.parse(s.pay_qr_bits) : null })
 export const buyerOf = (b: Billing): Buyer => ({ name: b.legal_name ?? b.name, attention: b.attention, address: b.address, tin: b.tin, email: b.email })
 export async function partiesOf(env: Env, d: Doc): Promise<{ seller: Seller; buyer: Buyer }> {
   if (d.seller && d.buyer) return { seller: JSON.parse(d.seller), buyer: JSON.parse(d.buyer) }
@@ -147,7 +152,7 @@ export async function issue(env: Env, d: Doc, actor: string): Promise<string | n
   const [s, b] = await Promise.all([getSettings(env), getBilling(env, d.client_id)])
   if (d.status !== 'draft') return 'This has already been issued.'
   if (!s.business_name) return 'Add your business name in Finance settings first.'
-  if (d.kind === 'invoice' && !(d.currency === 'USD' ? s.bank_usd : s.bank_mvr)) return `Add your ${d.currency} bank details in Finance settings first, so the client knows where to pay.`
+  if (d.kind === 'invoice' && !(d.currency === 'USD' ? s.bank_usd : s.bank_mvr || s.pay_qr)) return `Add your ${d.currency} bank details in Finance settings first, so the client knows where to pay.`
   if (s.gst_registered && !s.tin) return 'Add your TIN in Finance settings first. Tax invoices must show it.'
   const lines = await getLines(env, d.id)
   const bp = taxNow(s)
@@ -219,14 +224,15 @@ export async function addPayment(env: Env, inv: Invoice, x: { amount: number; pa
   return id
 }
 
-export async function addRefund(env: Env, inv: Invoice, x: { amount: number; paid_on: string; method: string; reference: string | null }, actor: string): Promise<boolean> {
+export async function addRefund(env: Env, inv: Invoice, x: { amount: number; paid_on: string; method: string; reference: string | null }, actor: string): Promise<string | null> {
+  const id = newId('fp')
   const r = await env.DB.prepare(
     `INSERT INTO fin_payments (id, invoice_id, kind, amount, paid_on, method, reference, balance_after)
      SELECT ?, ?, 'refund', ?, ?, ?, ?, i.balance + ? FROM fin_invoices i WHERE i.id = ? AND i.status = 'issued' AND -i.balance >= ?`,
-  ).bind(newId('fp'), inv.id, x.amount, x.paid_on, x.method, x.reference, x.amount, inv.id, x.amount).run()
-  if (!r.meta.changes) return false
+  ).bind(id, inv.id, x.amount, x.paid_on, x.method, x.reference, x.amount, inv.id, x.amount).run()
+  if (!r.meta.changes) return null
   await finEvent(env, inv.id, actor, `recorded a refund of ${inv.currency} ${(x.amount / 100).toFixed(2)}`).run()
-  return true
+  return id
 }
 
 /** Takes an amount off an issued invoice with a numbered credit note. `total` includes any GST. */
@@ -302,6 +308,55 @@ export async function runRetainers(env: Env): Promise<number> {
   }
   return made
 }
+
+// ---------- Transfer slips ----------
+const SLIP_MAX = 10 * 1024 * 1024
+/** The type comes from the file's first bytes, never from its name. */
+function slipType(b: Uint8Array): { mime: string; ext: string } | null {
+  const head = String.fromCharCode(...b.subarray(0, 12))
+  if (head.startsWith('\x89PNG')) return { mime: 'image/png', ext: 'png' }
+  if (head.startsWith('\xff\xd8\xff')) return { mime: 'image/jpeg', ext: 'jpg' }
+  if (head.startsWith('RIFF') && head.slice(8) === 'WEBP') return { mime: 'image/webp', ext: 'webp' }
+  return head.startsWith('%PDF-') ? { mime: 'application/pdf', ext: 'pdf' } : null
+}
+export type SlipFile = { bytes: ArrayBuffer; mime: string; ext: string }
+
+/** The slip or receipt from a form: null when none was added, or text saying what's wrong with it. */
+export async function readSlip(v: unknown, what = 'slip'): Promise<SlipFile | string | null> {
+  if (!(v instanceof File) || v.size === 0) return null
+  if (v.size > SLIP_MAX) return `The ${what} can be up to 10 MB.`
+  const bytes = await v.arrayBuffer()
+  const t = slipType(new Uint8Array(bytes))
+  return t ? { bytes, ...t } : `The ${what} should be a picture (JPG, PNG or WebP) or a PDF.`
+}
+
+export async function saveSlip(env: Env, paymentId: string, invoiceId: string, f: SlipFile, actor: string): Promise<boolean> {
+  const id = newId('fs'), key = `finance/slips/${id}`
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', f.bytes))].map((b) => b.toString(16).padStart(2, '0')).join('')
+  try {
+    await putFile(env, key, f.bytes, f.mime)
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO fin_slips (id, payment_id, name, mime, size, hash, storage_key) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, paymentId, `slip.${f.ext}`, f.mime, f.bytes.byteLength, hash, key),
+      finEvent(env, invoiceId, actor, 'added a transfer slip'),
+    ])
+    return true
+  } catch (err) {
+    console.error('slip not saved', err)
+    await removeFile(env, key).catch(() => {})
+    return false
+  }
+}
+export const getSlips = (env: Env, invoiceId: string) =>
+  env.DB.prepare('SELECT s.* FROM fin_slips s JOIN fin_payments p ON p.id = s.payment_id WHERE p.invoice_id = ? ORDER BY s.created_at').bind(invoiceId).all<Slip>().then((r) => r.results)
+
+/** Other live payments that share a slip or a bank reference with one on this invoice. It may be one transfer counted twice. */
+export const lookAlikes = (env: Env, invoiceId: string) =>
+  env.DB.prepare(
+    `SELECT DISTINCT p.id AS payment_id, o.number, d.number AS invoice_number FROM fin_payments p
+     JOIN fin_payments o ON o.id != p.id AND o.void_at IS NULL AND o.kind = 'payment' JOIN fin_docs d ON d.id = o.invoice_id
+     WHERE p.invoice_id = ? AND p.void_at IS NULL AND p.kind = 'payment' AND (lower(p.reference) = lower(o.reference)
+       OR EXISTS (SELECT 1 FROM fin_slips a JOIN fin_slips b ON b.hash = a.hash WHERE a.payment_id = p.id AND b.payment_id = o.id))`,
+  ).bind(invoiceId).all<{ payment_id: string; number: string; invoice_number: string }>().then((r) => r.results)
 
 // ---------- Release hold ----------
 /** The team only ever learns that a release is pending, never why. */
