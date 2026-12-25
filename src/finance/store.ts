@@ -321,13 +321,13 @@ function slipType(b: Uint8Array): { mime: string; ext: string } | null {
 }
 export type SlipFile = { bytes: ArrayBuffer; mime: string; ext: string }
 
-/** The slip from a form: null when none was added, or text saying what's wrong with it. */
-export async function readSlip(v: unknown): Promise<SlipFile | string | null> {
+/** The slip or receipt from a form: null when none was added, or text saying what's wrong with it. */
+export async function readSlip(v: unknown, what = 'slip'): Promise<SlipFile | string | null> {
   if (!(v instanceof File) || v.size === 0) return null
-  if (v.size > SLIP_MAX) return 'The slip can be up to 10 MB.'
+  if (v.size > SLIP_MAX) return `The ${what} can be up to 10 MB.`
   const bytes = await v.arrayBuffer()
   const t = slipType(new Uint8Array(bytes))
-  return t ? { bytes, ...t } : 'The slip should be a picture (JPG, PNG or WebP) or a PDF.'
+  return t ? { bytes, ...t } : `The ${what} should be a picture (JPG, PNG or WebP) or a PDF.`
 }
 
 export async function saveSlip(env: Env, paymentId: string, invoiceId: string, f: SlipFile, actor: string): Promise<boolean> {

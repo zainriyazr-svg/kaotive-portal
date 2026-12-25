@@ -88,10 +88,10 @@ const payQr = (name = 'EXAMPLE STUDIO', country = 'MV') => {
   return s + checksum(s)
 }
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
-async function upload(who, path, fields, bytes, name = 'slip.png') {
+async function upload(who, path, fields, bytes, name = 'slip.png', field = 'slip') {
   const f = new FormData()
   for (const [k, v] of Object.entries(fields)) f.append(k, v)
-  if (bytes) f.append('slip', new Blob([bytes]), name)
+  if (bytes) f.append(field, new Blob([bytes]), name)
   const r = await who.req(path, { method: 'POST', body: f })
   const to = new URL(r.headers.get('location') ?? '/', BASE)
   return { status: r.status, done: to.searchParams.get('done'), error: to.searchParams.get('error') }
@@ -120,8 +120,8 @@ test('nobody but the owner reaches any part of Finance', async () => {
   for (const k of ['owner', 'team', 'rev', 'free', 'a']) P[k] = await login(`${k}@example.com`)
   await P.owner.page('/finance')
   const id = await make({ title: 'SECRETQUOTE' })
-  const gets = ['', '/invoices', '/quotes', '/payments', '/retainers', '/clients', '/clients/ca', '/settings', '/new', `/docs/${id}`, `/docs/${id}/pdf`, `/docs/${id}/edit`, '/payments/x/pdf', '/slips/x', '/export/invoices.csv', '/export/quotes.csv', '/export/payments.csv']
-  const posts = ['/docs', `/docs/${id}`, ...['issue', 'delete', 'send', 'remind', 'mark-sent', 'accept', 'decline', 'bill', 'copy', 'void', 'pay', 'refund', 'credit'].map((x) => `/docs/${id}/${x}`), '/payments/x/send', '/payments/x/void', '/payments/x/slip', '/slips/x/remove', '/settings/qr', '/settings/qr/remove', '/projects/pa/hold', '/clients/ca', '/retainers', '/retainers/x/stop', '/settings']
+  const gets = ['', '/invoices', '/quotes', '/payments', '/retainers', '/clients', '/clients/ca', '/settings', '/new', `/docs/${id}`, `/docs/${id}/pdf`, `/docs/${id}/edit`, '/payments/x/pdf', '/slips/x', '/expenses', '/expenses/new', '/expenses/export.csv', '/expenses/x', '/expenses/x/receipt', '/export/invoices.csv', '/export/quotes.csv', '/export/payments.csv']
+  const posts = ['/docs', `/docs/${id}`, ...['issue', 'delete', 'send', 'remind', 'mark-sent', 'accept', 'decline', 'bill', 'copy', 'void', 'pay', 'refund', 'credit'].map((x) => `/docs/${id}/${x}`), '/payments/x/send', '/payments/x/void', '/payments/x/slip', '/slips/x/remove', '/settings/qr', '/settings/qr/remove', '/expenses', '/expenses/x', '/expenses/x/paid', '/expenses/x/delete', '/expenses/monthly/x', '/projects/pa/hold', '/clients/ca', '/retainers', '/retainers/x/stop', '/settings']
   for (const who of ['team', 'rev', 'free', 'a']) {
     for (const p of gets) { const r = await P[who].req(`/finance${p}`); assert.equal(r.status, 404, `${who} GET ${p}`); assert.ok(!(await r.text()).includes('SECRETQUOTE')) }
     for (const p of posts) assert.equal((await P[who].post(`/finance${p}`, form())).status, 404, `${who} POST ${p}`)
@@ -397,4 +397,72 @@ test('PAID is stamped on receipts and paid invoices, and the original stays clea
   assert.ok(!has(await pdfWords(`${at(id)}/pdf?original=1`), 'PAID'))
   await P.owner.post(`/finance/payments/${two.id}/void`, { reason: 'Bounced' })
   assert.ok(!has(await pdfWords(`${at(id)}/pdf`), 'PAID'), 'the stamp goes when the payment does')
+})
+
+const spend = (extra = {}, bytes) => upload(P.owner, '/finance/expenses', { amount: '100', currency: 'MVR', category: 'Software', title: '', payee: '', spent_on: today, method: 'Card', note: '', project_id: '', repeat: 'no', ...extra }, bytes, 'r.png', 'receipt')
+const cost = (title) => sql(`SELECT * FROM fin_expenses WHERE title='${title}' ORDER BY spent_on`)
+
+test('expenses: quick to add, once each, with a private receipt, and easy to fix', async () => {
+  for (const bad of [{ amount: '' }, { amount: '-5' }, { category: 'Yacht' }, { spent_on: 'x' }]) assert.equal((await spend(bad)).status, 400, JSON.stringify(bad))
+  assert.equal((await spend({ title: 'Bad file' }, Buffer.from('nope'))).status, 400)
+  assert.equal(sql('SELECT COUNT(*) n FROM fin_expenses')[0].n, 0)
+  // An amount and a kind is enough, and a double tap adds it once
+  await Promise.all([spend({ key: 'fx_sa_m-e' }), spend({ key: 'fx_sa_m-e' })])
+  assert.equal(cost('Software').length, 1)
+  assert.equal((await spend({ amount: '2,500.50', category: 'Equipment', title: 'Lens', payee: 'SECRETSHOP', project_id: 'pa' }, PNG)).done, 'spent')
+  const lens = cost('Lens')[0]
+  assert.deepEqual([lens.amount, lens.paid, lens.project_id], [250050, 1, 'pa'])
+  assert.deepEqual(Buffer.from(await (await P.owner.req(`/finance/expenses/${lens.id}/receipt`)).arrayBuffer()), PNG)
+  for (const who of ['team', 'rev', 'free', 'a']) {
+    for (const p of ['', '/receipt']) assert.equal((await P[who].req(`/finance/expenses/${lens.id}${p}`)).status, 404)
+    assert.equal((await P[who].post(`/finance/expenses/${lens.id}/delete`)).status, 404)
+    assert.ok(!(await P[who].page('/')).includes('SECRETSHOP'))
+  }
+  assert.equal((await upload(P.owner, `/finance/expenses/${lens.id}`, { amount: '2600', currency: 'MVR', category: 'Equipment', title: 'Lens', spent_on: today, method: 'Cash' })).done, 'saved')
+  assert.deepEqual([cost('Lens')[0].amount, cost('Lens')[0].receipt_key], [260000, lens.receipt_key], 'editing keeps the receipt')
+  const csv = await (await P.owner.req('/finance/expenses/export.csv')).text()
+  assert.ok(csv.includes('SECRETSHOP') === false && csv.includes('Lens') && csv.includes('2600'), 'the cleared name is gone')
+  assert.equal((await P.owner.post(`/finance/expenses/${lens.id}/delete`)).done, 'unspent')
+  assert.equal((await P.owner.req(`/finance/expenses/${lens.id}/receipt`)).status, 404)
+})
+
+test('expenses: the month adds up in each currency, and unpaid ones wait', async () => {
+  await spend({ amount: '40', currency: 'USD', title: 'Dollar tool' })
+  assert.equal((await spend({ amount: '9000', title: 'Rent', category: 'Office', spent_on: shift(5) })).done, 'topay')
+  const got = sql(`SELECT SUM(CASE p.kind WHEN 'payment' THEN p.amount ELSE -p.amount END) n FROM fin_payments p JOIN fin_docs d ON d.id=p.invoice_id WHERE p.void_at IS NULL AND d.currency='MVR'`)[0].n
+  let page = await P.owner.page('/finance/expenses')
+  assert.ok(page.includes(money(got - 10000, 'MVR')) && page.includes('USD -40.00') && page.includes('To pay'))
+  const rent = cost('Rent')[0]
+  assert.equal((await P.owner.post(`/finance/expenses/${rent.id}/paid`)).done, 'spent')
+  assert.equal((await P.owner.post(`/finance/expenses/${rent.id}/paid`)).status, 404, 'only once')
+  assert.deepEqual([cost('Rent')[0].paid, cost('Rent')[0].spent_on], [1, today])
+  page = await P.owner.page('/finance/expenses')
+  assert.ok(page.includes(money(got - 910000, 'MVR')))
+  assert.ok(!(await P.owner.page('/finance/expenses?month=2020-01')).includes('Rent'))
+  await P.owner.page('/finance/expenses?month=nonsense')
+})
+
+test('monthly expenses: salaries wait to be paid, subscriptions count themselves, never twice', async () => {
+  await spend({ amount: '8000', category: 'Salary', title: 'Pay Sam', payee: 'Sam', repeat: 'remind' })
+  await spend({ amount: '15', title: 'Fonts', repeat: 'auto' })
+  assert.deepEqual([cost('Pay Sam').length, cost('Fonts').length], [1, 1])
+  sql(`UPDATE fin_repeats SET next_on='${today}'`)
+  await Promise.all([1, 2, 3].map(() => P.owner.page('/finance/expenses')))
+  await P.owner.page('/finance')
+  assert.deepEqual([cost('Pay Sam').map((e) => e.paid).sort(), cost('Fonts').map((e) => e.paid)], [[0, 1], [1, 1]])
+  const at = log.length
+  await fetch(`${BASE}/__scheduled?cron=0+3+*+*+*`)
+  await new Promise((r) => setTimeout(r, 800))
+  assert.ok(log.slice(at).includes('Pay today: Pay Sam to Sam, MVR 8,000.00.'))
+  const rep = sql("SELECT * FROM fin_repeats WHERE title='Pay Sam'")[0]
+  assert.equal((await P.owner.post(`/finance/expenses/monthly/${rep.id}`, { amount: '8500' })).done, 'saved')
+  await P.owner.post(`/finance/expenses/monthly/${rep.id}`, { amount: '1', active: '0' })
+  sql("UPDATE fin_repeats SET next_on='2026-01-31', day=31 WHERE title='Pay Sam'")
+  await P.owner.page('/finance/expenses')
+  assert.equal(cost('Pay Sam').length, 2, 'stopped means stopped')
+  await P.owner.post(`/finance/expenses/monthly/${rep.id}`, { active: '1' })
+  await P.owner.page('/finance/expenses')
+  assert.equal(cost('Pay Sam').length, 2, 'missed months are not added, and today is not added again')
+  const after = sql("SELECT * FROM fin_repeats WHERE title='Pay Sam'")[0]
+  assert.ok(after.next_on > today && after.amount === 850000)
 })

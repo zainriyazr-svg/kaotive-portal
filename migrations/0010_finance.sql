@@ -141,6 +141,42 @@ CREATE TABLE fin_slips (
 CREATE INDEX fin_slips_payment ON fin_slips(payment_id);
 CREATE INDEX fin_slips_hash ON fin_slips(hash);
 
+-- What the studio spends: purchases, salaries, subscriptions. Unlike invoices these stay editable.
+CREATE TABLE fin_repeats (
+  id           TEXT PRIMARY KEY,
+  category     TEXT NOT NULL,
+  title        TEXT NOT NULL,
+  payee        TEXT,
+  amount       INTEGER NOT NULL CHECK (amount > 0),
+  currency     TEXT NOT NULL CHECK (currency IN ('MVR','USD')),
+  method       TEXT NOT NULL,
+  project_id   TEXT REFERENCES projects(id),
+  next_on      TEXT NOT NULL,
+  day          INTEGER NOT NULL,             -- day of the month it repeats on
+  auto         INTEGER NOT NULL DEFAULT 0,   -- 1 when it's charged by itself, 0 when someone has to pay it
+  active       INTEGER NOT NULL DEFAULT 1,
+  created_at   INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TABLE fin_expenses (
+  id           TEXT PRIMARY KEY,
+  category     TEXT NOT NULL,
+  title        TEXT NOT NULL,
+  payee        TEXT,
+  amount       INTEGER NOT NULL CHECK (amount > 0),
+  currency     TEXT NOT NULL CHECK (currency IN ('MVR','USD')),
+  spent_on     TEXT NOT NULL,                -- the day it was paid, or is due while paid = 0
+  method       TEXT NOT NULL,
+  note         TEXT,
+  project_id   TEXT REFERENCES projects(id),
+  repeat_id    TEXT REFERENCES fin_repeats(id),
+  paid         INTEGER NOT NULL DEFAULT 1,
+  receipt_key  TEXT,
+  receipt_mime TEXT,
+  receipt_size INTEGER,
+  created_at   INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX fin_expenses_day ON fin_expenses(spent_on);
+
 CREATE TABLE fin_events (
   id          TEXT PRIMARY KEY,
   doc_id      TEXT REFERENCES fin_docs(id) ON DELETE CASCADE,

@@ -18,15 +18,16 @@ import {
 import { docPdf, docTitle, fileName, receiptPdf } from '../finance/documents'
 import { drawQr, isDark, readPayQr, type Qr } from '../finance/qr'
 import { removeFile, serveFile } from '../storage'
+import { monthMoney, runRepeats, toPay } from '../finance/expenses'
 import { unprintable } from '../finance/pdf-writer'
 
 // Owner only, all of it: pages, PDFs, exports and forms. Everyone else gets the same "Not found" as a page that doesn't exist.
 export const finance = new Hono<AppEnv>()
 finance.use('*', requireOwner)
 
-type Ctx = Context<AppEnv>
+export type Ctx = Context<AppEnv>
 const METHODS = ['BML transfer', 'Other bank transfer', 'Cash', 'Payoneer', 'Other'] as const
-const go = (c: Ctx, path: string, q: { error?: string; done?: string } = {}) => {
+export const go = (c: Ctx, path: string, q: { error?: string; done?: string } = {}) => {
   const p = new URLSearchParams(q as Record<string, string>).toString()
   return c.redirect(`/finance${path}${p ? `?${p}` : ''}`)
 }
@@ -53,16 +54,19 @@ const DONE: Record<string, string> = {
   copied: 'Copied to a new draft.',
   slip: 'Transfer slip saved with the payment.',
   unslipped: 'Transfer slip removed.',
+  spent: 'Expense saved.',
+  topay: "Saved under To pay. We'll remind you on the day.",
+  unspent: 'Expense deleted.',
   qr: 'QR code saved. New rufiyaa invoices will show it.',
   noqr: 'QR code removed.',
 }
 
 const TABS = [
-  ['/finance', 'Overview'], ['/finance/invoices', 'Invoices'], ['/finance/quotes', 'Quotes'], ['/finance/payments', 'Payments'],
+  ['/finance', 'Overview'], ['/finance/expenses', 'Expenses'], ['/finance/invoices', 'Invoices'], ['/finance/quotes', 'Quotes'], ['/finance/payments', 'Payments'],
   ['/finance/retainers', 'Retainers'], ['/finance/clients', 'Clients'], ['/finance/settings', 'Settings'],
 ]
 
-const Page = (props: { c: Ctx; title: string; tab?: string; crumbs?: Child; action?: Child; sub?: Child; narrow?: boolean; error?: string; children: Child }) => {
+export const Page = (props: { c: Ctx; title: string; tab?: string; crumbs?: Child; action?: Child; sub?: Child; narrow?: boolean; error?: string; children: Child }) => {
   const { c } = props
   const error = props.error ?? c.req.query('error')
   const done = c.req.query('done')
@@ -92,7 +96,7 @@ const Pill = (props: { s: State }) => <span class={`pill fin-${props.s.id}`}>{pr
 const Empty = (props: { children: Child }) => <div class="empty">{props.children}</div>
 
 /** One picture or PDF: drop it, paste it or choose it. Pasting anywhere on the page fills the first one showing. */
-const Drop = (props: { id: string; name: string; title: string; help: string; accept: string; qr?: boolean }) => (
+export const Drop = (props: { id: string; name: string; title: string; help: string; accept: string; qr?: boolean }) => (
   <div class="fin-drop" data-slip data-qr={props.qr ? '1' : undefined}>
     <div class="drop"><strong>{props.title}</strong><span>{props.help}</span><input type="file" id={props.id} name={props.name} accept={props.accept} aria-label={props.title} /></div>
     <div class="fin-picked" hidden><img alt="" hidden /><span></span><button class="btn quiet small" type="button" data-slip-clear>Remove</button></div>
@@ -100,6 +104,7 @@ const Drop = (props: { id: string; name: string; title: string; help: string; ac
   </div>
 )
 const SLIP = 'image/png,image/jpeg,image/webp,application/pdf'
+export { Empty, Pill, SLIP }
 
 const KIND: Record<string, string> = { quote: 'quote', invoice: 'invoice', credit: 'credit note' }
 const dueText = (d: Doc) => {
@@ -130,24 +135,23 @@ const DocRows = (props: { rows: (Doc | Invoice)[]; hideClient?: boolean }) => (
 )
 
 /** One total per currency, since rufiyaa and dollars can't be added together. */
-const Sum = (props: { rows: { currency: string; n: number }[] }) => {
+export const Sum = (props: { rows: { currency: string; n: number }[] }) => {
   const by = CURRENCIES.map((cur) => ({ cur, n: props.rows.filter((r) => r.currency === cur).reduce((s, r) => s + r.n, 0) })).filter((x) => x.n !== 0)
   return <b>{by.length ? by.map((x) => <span>{money(x.n, x.cur)}</span>) : <span>MVR 0.00</span>}</b>
 }
 
 // ---------- Overview ----------
 finance.get('/', async (c) => {
-  await runRetainers(c.env)
+  await Promise.all([runRetainers(c.env), runRepeats(c.env)])
   const t = today(), month = t.slice(0, 7)
-  const [inv, quotes, s, income] = await Promise.all([
+  const [inv, quotes, s, flow, bills] = await Promise.all([
     listInvoices(c.env, "i.status IN ('draft','issued')"),
     listDocs(c.env, 'quote', "d.status IN ('draft','issued')"),
     getSettings(c.env),
-    c.env.DB.prepare(
-      `SELECT d.currency, SUM(CASE p.kind WHEN 'payment' THEN p.amount ELSE -p.amount END) AS n FROM fin_payments p JOIN fin_docs d ON d.id = p.invoice_id
-       WHERE p.void_at IS NULL AND substr(p.paid_on, 1, 7) = ? GROUP BY d.currency`,
-    ).bind(month).all<{ currency: string; n: number }>().then((r) => r.results),
+    monthMoney(c.env, month),
+    toPay(c.env),
   ])
+  const income = flow.received
   const open = inv.filter((i) => i.status === 'issued' && i.balance > 0)
   const late = open.filter((i) => i.due_on! < t)
   const drafts = [...inv.filter((i) => i.status === 'draft'), ...quotes.filter((q) => q.status === 'draft')]
@@ -156,7 +160,7 @@ finance.get('/', async (c) => {
   const owed = (rows: Invoice[]) => rows.map((i) => ({ currency: i.currency, n: i.balance }))
   const setup = [!s.bank_mvr && !s.pay_qr && 'your bank details', !s.address && 'your address', !s.email && 'your email'].filter(Boolean)
   return c.html(
-    <Page c={c} title="Finance" tab="/finance" action={<><a class="btn ghost" href="/finance/new?kind=invoice">New invoice</a><a class="btn" href="/finance/new?kind=quote">New quote</a></>}>
+    <Page c={c} title="Finance" tab="/finance" action={<><a class="btn" href="/finance/expenses/new">Add expense</a><a class="btn ghost" href="/finance/new?kind=invoice">New invoice</a><a class="btn ghost" href="/finance/new?kind=quote">New quote</a></>}>
       {setup.length > 0 && (
         <div class="card next" style="margin-bottom:32px"><h3>Finish setting up</h3><p class="soft">Add {setup.join(' and ').replace(/ and (?=.* and )/g, ', ')} so they show on your PDFs.</p><a class="btn" href="/finance/settings">Open settings</a></div>
       )}
@@ -166,6 +170,11 @@ finance.get('/', async (c) => {
         <a class="stat" href="/finance/payments"><span class="small muted">Received this month</span><Sum rows={income} /></a>
       </div>
       <div class="stack wide">
+        <section class="card fin-out">
+          <div><h2>Spending this month</h2><p class="small muted">{bills.length ? `${bills.length} still to pay` : 'Nothing waiting to be paid'}</p></div>
+          <dl><div><dt>Spent</dt><dd><Sum rows={flow.spent} /></dd></div><div><dt>Left over</dt><dd><Sum rows={flow.left} /></dd></div></dl>
+          <a class="btn ghost small" href="/finance/expenses">Open expenses</a>
+        </section>
         {late.length > 0 && <section><div class="section-head"><h2>Overdue</h2></div><DocRows rows={late} /></section>}
         {refunds.length > 0 && <section><div class="section-head"><h2>Refunds you owe</h2></div><DocRows rows={refunds} /></section>}
         {drafts.length > 0 && <section><div class="section-head"><h2>Drafts to finish</h2></div><DocRows rows={drafts} /></section>}
@@ -246,8 +255,8 @@ const cell = (v: string | number | null | undefined) => {
   if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
-const dec = (n: number) => Number(plain(n)) // a real number, so negatives stay numbers
-function csv(c: Ctx, name: string, rows: (string | number | null | undefined)[][]) {
+export const dec = (n: number) => Number(plain(n)) // a real number, so negatives stay numbers
+export function csv(c: Ctx, name: string, rows: (string | number | null | undefined)[][]) {
   c.header('Content-Type', 'text/csv; charset=utf-8')
   c.header('Content-Disposition', `attachment; filename="kaotive-${name}-${today()}.csv"`)
   return c.body(`\ufeff${rows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`)

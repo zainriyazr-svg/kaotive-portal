@@ -36,11 +36,12 @@ Client > project (or retainer cycle) > deliverable > versions. A deliverable goe
 
 ## Finance (owner only)
 
-Quotes, invoices, receipts, credit notes, retainers and payment tracking, in place of Zoho Invoice. It isn't full accounting: no bank matching, supplier bills, or profit and loss.
+Quotes, invoices, receipts, credit notes, retainers and payment tracking, in place of Zoho Invoice. It isn't full accounting: no bank matching, stock, or tax-ready profit and loss.
 
 - Every route sits behind `requireOwner` in `src/routes/finance.tsx`. Other roles get "Not found". Finance figures are never joined into studio or client pages.
 - Amounts are whole laari or cents. All sums are in `src/finance/money.ts`.
 - A draft gets its number when it's issued. From then on, database triggers in migration 0010 refuse any change to it. Mistakes are voided or credited, and stay in the records.
+- Expenses (`src/routes/expenses.tsx`, `src/finance/expenses.ts`) cover purchases, salaries and subscriptions, and stay editable. Monthly ones either wait under "To pay" or count by themselves on the day. "Left over" is money received minus money spent that month, per currency. It isn't accounting profit.
 - Quotes start at KS-0016, after the last one in Zoho (KS-2026-0015).
 - GST is off until it's turned on in Finance settings. Then invoices become tax invoices. Have an accountant check them against MIRA's rules first.
 - PDFs are made by `src/finance/pdf-writer.ts`, which is small enough for the free plan's processing limit. It prints Latin letters only, so Thaana is refused when you save. The layout is in `src/finance/documents.ts`.
