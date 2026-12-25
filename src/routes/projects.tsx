@@ -39,11 +39,11 @@ const done = (rows: Deliverable[]) => rows.filter((d) => d.stage === 'delivered'
 const order = (d: Deliverable) => STAGES.findIndex((s) => s.id === d.stage)
 
 /** One piece per task, in the colour of its status, so a project shows how far it is and where it is stuck.
- *  Approved work stays dim until its final files are sent. */
+ *  Approved work stays a dim green until its final files are sent. */
 const Progress = (props: { rows: Deliverable[] }) => (
   <div class="progress">
     <span class="segs" aria-hidden="true">
-      {props.rows.length ? [...props.rows].sort((a, b) => order(b) - order(a)).map((d) => <i class={`t-${edgeTone(d)} ${d.stage === 'approved' ? 'unsent' : ''}`}></i>) : <i class="none"></i>}
+      {props.rows.length ? [...props.rows].sort((a, b) => order(b) - order(a)).map((d) => <i class={`t-${edgeTone(d)} ${d.stage === 'approved' && edgeTone(d) === 'green' ? 'unsent' : ''}`}></i>) : <i class="none"></i>}
     </span>
     <span class="small soft nums">{props.rows.length ? `${done(props.rows)} of ${props.rows.length} ${props.rows.length === 1 ? 'task' : 'tasks'} delivered` : 'No tasks yet'}</span>
   </div>
