@@ -8,6 +8,7 @@ import { Layout, Title } from '../layout'
 import { Due, HOLD_LABEL, StageBar, StagePill, Thread, VersionBody } from '../ui'
 import { notify } from '../notify'
 import { backTo, fmtSize, fmtTime, isHttpUrl, now, pick, str, today, TYPES, ymd } from '../util'
+import { isHeld } from '../finance/store'
 import { assigneeOptions, DetailFields, readDetails } from './work'
 import { TaskSection } from './tasks'
 import { clientDeliverablePage } from './client'
@@ -62,7 +63,8 @@ deliverables.get('/:id', async (c) => {
   const seen = (f: FileRow) => canSeeFile(user, d, f, b.versions.find((y) => y.id === f.version_id) ?? null)
   const working = b.files.filter((f) => f.category === 'working' && seen(f))
   const finals = b.files.filter((f) => f.category === 'final' && seen(f))
-  const [people, events, links, tasks] = await Promise.all([
+  const [held, people, events, links, tasks] = await Promise.all([
+    studio ? isHeld(c.env, d.project_id) : false,
     studio ? assigneeOptions(c.env) : [],
     c.env.DB.prepare('SELECT actor, action, created_at FROM events WHERE deliverable_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 40').bind(d.id)
       .all<{ actor: string; action: string; created_at: number }>().then((r) => r.results),
@@ -150,7 +152,7 @@ deliverables.get('/:id', async (c) => {
           </div>
 
           <aside class="stack">
-            {studio && !d.cancelled_at && <NextStep d={d} latest={latest} b={b} finals={finals} links={links} portal={c.env.PORTAL_URL} />}
+            {studio && !d.cancelled_at && <NextStep d={d} held={held} owner={user.role === 'owner'} latest={latest} b={b} finals={finals} links={links} portal={c.env.PORTAL_URL} />}
             {d.brief && <div class="card"><h3>Brief</h3><p class="pre soft">{d.brief}</p></div>}
 
             {(d.stage === 'approved' || d.stage === 'delivered' || finals.length > 0) && (
@@ -271,7 +273,7 @@ const FileCard = (props: { title: string; help: string; files: FileRow[]; user: 
 const Vid = (props: { v: Version }) => <input type="hidden" name="version_id" value={props.v.id} />
 
 /** The one card that says what has to happen now. */
-const NextStep = (props: { d: Deliverable; latest: Version | null; b: Bundle; finals: FileRow[]; links: { id: string; kind: string; recipient: string; expires_at: number }[]; portal: string }) => {
+const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest: Version | null; b: Bundle; finals: FileRow[]; links: { id: string; kind: string; recipient: string; expires_at: number }[]; portal: string }) => {
   const { d, latest: v, b } = props
   const url = `/d/${d.id}`
   const message = `Hi! ${d.title} is ready for you to review: ${props.portal}${url}`
@@ -333,6 +335,19 @@ const NextStep = (props: { d: Deliverable; latest: Version | null; b: Bundle; fi
     </details>
   )
 
+  const Pending = () => (
+    <div class="notice info stack tight">
+      <strong>Release pending</strong>
+      {props.owner ? (
+        <form method="post" action={`/finance/projects/${d.project_id}/hold`}>
+          <input type="hidden" name="hold" value="0" /><input type="hidden" name="back" value={url} />
+          <p class="small" style="margin-bottom:12px">You're holding final files for this project.</p>
+          <button class="btn block" type="submit">Allow release</button>
+        </form>
+      ) : <span class="small">Final files for this project can't be delivered yet. Everything else carries on as normal.</span>}
+    </div>
+  )
+
   if (d.stage === 'todo' || d.stage === 'in_progress') {
     const asked = b.decisions.at(-1)
     return (
@@ -387,12 +402,12 @@ const NextStep = (props: { d: Deliverable; latest: Version | null; b: Bundle; fi
         <p class="eyebrow">Next step</p>
         <h3>Deliver the final files</h3>
         <p class="small soft">{last?.decision === 'exempt' ? `Approval of v${v.number} was not required.` : `${last?.by_name ?? 'The client'} approved v${v.number}.`}</p>
-        <form method="post" action={`${url}/deliver`} class="fields">
+        {props.held ? <Pending /> : <form method="post" action={`${url}/deliver`} class="fields">
           <Vid v={v} />
           {own > 0 && <label class="check"><input type="checkbox" name="include_version" value="1" checked={props.finals.length === 0} /><span>Release the {own === 1 ? 'file' : `${own} files`} from v{v.number}</span></label>}
           <p class="help">{props.finals.length ? `Everything in Final files (${props.finals.length}) is released too.` : 'Or add clean exports under Final files first.'}</p>
           <button class="btn block" type="submit">Deliver to client</button>
-        </form>
+        </form>}
         <NewVersion />
       </div>
     )
@@ -401,7 +416,7 @@ const NextStep = (props: { d: Deliverable; latest: Version | null; b: Bundle; fi
     <div class="card">
       <p class="eyebrow">Done</p>
       <h3>Delivered{d.delivered_at ? ` ${fmtTime(d.delivered_at)}` : ''}</h3>
-      {props.finals.some((f) => !f.released_at) && (
+      {props.finals.some((f) => !f.released_at) && (props.held ? <Pending /> :
         <form method="post" action={`${url}/deliver`}><Vid v={v} /><button class="btn block" type="submit">Release the new final files</button></form>
       )}
       <Links />
@@ -570,6 +585,7 @@ deliverables.post('/:id/deliver', requireStudio, async (c) => {
   const x = await load(c)
   if (!x) return c.notFound()
   const { d, user } = x
+  if (await isHeld(c.env, d.project_id)) return go(c, d.id, { error: 'Release pending. Final files for this project can\'t be delivered yet.' })
   const f = await c.req.parseBody()
   const vid = str(f.version_id) ?? ''
   const includeVersion = f.include_version === '1'

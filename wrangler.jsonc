@@ -22,6 +22,8 @@
       "migrations_dir": "migrations"
     }
   ],
+  // 8 AM in the Maldives: drafts retainer invoices and emails the owner about overdue ones.
+  "triggers": { "crons": ["0 3 * * *"] },
   // Fonts, styles and the small browser script. Client files are never in here.
   "assets": { "directory": "public" },
   // Turn on once kaotive.com's DNS is on Cloudflare (see README):
