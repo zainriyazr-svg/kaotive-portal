@@ -6,7 +6,7 @@ import { covers, getDeliverable, getTask, listDeliverables, logEvent } from '../
 import { newId } from '../crypto'
 import { Avatar, Layout, Title } from '../layout'
 import { Icon } from '../icons'
-import { Chip, Due, Person, StagePill, TYPE_ICON, TypeTile } from '../ui'
+import { Chip, Due, Edge, edgeTone, Person, StagePill, TYPE_ICON, TypeTile } from '../ui'
 import { TakeButton, tellAssignee } from './tasks'
 import { notify } from '../notify'
 import { addDays, fmtDay, pick, str, today, TYPES, ymd } from '../util'
@@ -17,6 +17,7 @@ export const DeliverableRows = (props: { rows: Deliverable[]; user: User; showCl
   <ul class="list">
     {props.rows.map((d) => (
       <li>
+        <Edge tone={edgeTone(d)} />
         <div class="wk">
           <div class="lead">{props.art?.has(d.id) ? <span class="tile art"><img src={`/files/${props.art.get(d.id)}`} alt="" loading="lazy" /></span> : <TypeTile type={d.type} />}</div>
           <div class="main">

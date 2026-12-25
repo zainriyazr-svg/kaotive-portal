@@ -6,7 +6,7 @@ import { getDeliverable, getTask, listTasks, logEvent, taskFiles } from '../data
 import { newId } from '../crypto'
 import { Layout, Title } from '../layout'
 import { Icon } from '../icons'
-import { Chip, Due, HoldChip, Person } from '../ui'
+import { Chip, Due, Edge, edgeTone, HoldChip, Person } from '../ui'
 import { notify } from '../notify'
 import { removeFile } from '../storage'
 import { backTo, fmtTime, str, ymd } from '../util'
@@ -58,6 +58,7 @@ export const TaskSection = (props: { d: Deliverable; tasks: Task[]; people: Peop
         <ul class="list">
           {tasks.map((t) => (
             <li>
+              <Edge tone={edgeTone({ ...t, stage: t.done_at ? 'delivered' : 'todo' })} />
               <div class={`wk ${t.done_at ? 'is-done' : ''}`}>
                 <div class="lead">{canTickTask(user, t) && !d.cancelled_at ? <TickButton t={t} back={back} /> : <span class="tick still"><Icon name="check" size={16} /></span>}</div>
                 <div class="main"><a class="title" href={`/t/${t.id}`}>{t.title}</a>{t.note && <div class="small muted clip">{t.note}</div>}</div>

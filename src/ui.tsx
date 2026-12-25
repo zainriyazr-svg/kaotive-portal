@@ -41,6 +41,19 @@ export const StagePill = (props: { d: Pick<Deliverable, 'stage' | 'hold' | 'canc
   return <Chip {...STAGE_LOOK[d.stage]}>{STAGE_LABEL[d.stage]}</Chip>
 }
 
+/** Past its date with work still to do. */
+export const isLate = (d: Pick<Deliverable, 'due_on' | 'stage' | 'cancelled_at'>) =>
+  !!d.due_on && !d.cancelled_at && d.stage !== 'approved' && d.stage !== 'delivered' && d.due_on < today()
+
+/** The one colour that sums a task up. Late wins, then a hold, then its stage. */
+export const edgeTone = (d: Pick<Deliverable, 'due_on' | 'stage' | 'hold' | 'cancelled_at'>): Tone =>
+  d.cancelled_at ? 'grey' : isLate(d) || d.hold === 'blocked' ? 'red' : d.hold ? 'orange' : STAGE_LOOK[d.stage].tone
+
+/** The coloured left edge of a row or card, first inside its <li>. `name` adds the client beside it, reading upwards. */
+export const Edge = (props: { tone: Tone; name?: string }) => (
+  <span class={`edge t-${props.tone} ${props.name ? 'named' : ''}`} title={props.name}>{props.name && <span>{props.name}</span>}</span>
+)
+
 export const StageBar = (props: { stage: Stage }) => {
   const at = STAGES.findIndex((s) => s.id === props.stage)
   return (
@@ -72,7 +85,7 @@ export const Due = (props: { d: Pick<Deliverable, 'due_on' | 'stage' | 'cancelle
   if (!due_on) return <span class="due muted small">No date</span>
   const open = !cancelled_at && stage !== 'approved' && stage !== 'delivered'
   const t = today()
-  const late = open && due_on < t
+  const late = isLate(props.d)
   const soon = open && !late && due_on <= addDays(t, 2)
   return (
     <span title={fmtDay(due_on)} class={`due small nums ${late ? 'late' : soon ? 'soon' : 'muted'}`}>

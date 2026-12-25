@@ -3,18 +3,21 @@ import type { AppEnv, Deliverable, FileRow, User } from '../types'
 import { clientBundle, listDeliverables, roundOf, type Bundle } from '../data'
 import { Layout, Title } from '../layout'
 import { Icon, type IconName } from '../icons'
-import { Chip, Media, STAGE_LOOK, Thread, TypeTile, type Tone } from '../ui'
+import { Chip, Edge, Media, STAGE_LOOK, Thread, TypeTile, type Tone } from '../ui'
 import { markLabels } from '../marks'
 import { previewKind } from '../storage'
 import { fmtSize, TYPES } from '../util'
 
 // Clients see three simple states. Internal stages, team dates and names stay on our side.
+const clientLook = ({ stage }: Deliverable): { tone: Tone; icon: IconName; label: string } => {
+  if (stage === 'client_review') return { tone: 'yellow', icon: 'eye', label: 'Ready for you' }
+  if (stage === 'approved') return { ...STAGE_LOOK.approved, label: 'Approved' }
+  if (stage === 'delivered') return { ...STAGE_LOOK.delivered, label: 'Files ready' }
+  return { ...STAGE_LOOK.in_progress, label: 'In progress' }
+}
 const ClientPill = (props: { d: Deliverable }) => {
-  const { stage } = props.d
-  if (stage === 'client_review') return <Chip tone="yellow" icon="eye">Ready for you</Chip>
-  if (stage === 'approved') return <Chip {...STAGE_LOOK.approved}>Approved</Chip>
-  if (stage === 'delivered') return <Chip {...STAGE_LOOK.delivered}>Files ready</Chip>
-  return <Chip {...STAGE_LOOK.in_progress}>In progress</Chip>
+  const { label, ...look } = clientLook(props.d)
+  return <Chip {...look}>{label}</Chip>
 }
 
 // ---------- Home ----------
@@ -105,6 +108,7 @@ const Rows = (props: { title: string; tone: Tone; icon: IconName; rows: Delivera
     <ul class="list">
       {props.rows.map((d) => (
         <li>
+          <Edge tone={clientLook(d).tone} />
           <div class="wk simple">
             <div class="lead">{previewKind(props.thumbs.get(d.id)?.mime ?? '') === 'image' ? <span class="tile art"><img src={`/files/${props.thumbs.get(d.id)!.id}`} alt="" loading="lazy" /></span> : <TypeTile type={d.type} />}</div>
             <div class="main"><a class="title" href={`/d/${d.id}`}>{d.title}</a><div class="small muted">{TYPES[d.type]} · {d.project_name}</div></div>

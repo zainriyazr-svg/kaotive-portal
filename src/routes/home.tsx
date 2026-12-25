@@ -4,7 +4,7 @@ import { canTickTask, isStudio } from '../access'
 import { covers, getTask, listDeliverables } from '../data'
 import { Avatar, Layout, Title } from '../layout'
 import { Icon, type IconName } from '../icons'
-import { Due, HoldChip, Person, STAGE_LOOK, StagePill, TypeTile, type Tone } from '../ui'
+import { Due, Edge, edgeTone, HoldChip, isLate, Person, STAGE_LOOK, StagePill, TypeTile, type Tone } from '../ui'
 import { addDays, fmtDay, now, STAGES, today, TYPES } from '../util'
 import { openTasks, TakeButton, TickButton } from './tasks'
 
@@ -29,18 +29,18 @@ const keyOf = (x: { assignee_id: string | null; external_name: string | null }) 
 
 const fromDeliverable = (d: Deliverable, cover?: string): Item => ({
   href: `/d/${d.id}`, title: d.title, who: d.assignee_name ?? d.external_name, key: keyOf(d), client: d.client_name, due_on: d.due_on, stage: d.stage, hold: d.hold, cover, d,
-  sub: join(d.client_name, TYPES[d.type] ?? 'Other'),
+  sub: TYPES[d.type] ?? 'Other',
 })
 const fromTask = (t: Task): Item => ({
   href: `/t/${t.id}`, title: t.title, who: t.assignee_name ?? t.external_name, key: keyOf(t), client: t.client_name, due_on: t.due_on, stage: 'todo', hold: t.hold, t,
-  sub: t.deliverable_id ? join(t.client_name, `Step in ${t.deliverable_title}`) : 'Studio',
+  sub: t.deliverable_id ? `Step in ${t.deliverable_title}` : 'Studio task',
 })
 
 // ---------- What counts as what ----------
 const open = (i: Item) => i.stage !== 'approved' && i.stage !== 'delivered'
 /** Still being made, so the ball is with whoever has it. */
 const making = (i: Item) => i.stage === 'todo' || i.stage === 'in_progress'
-const late = (i: Item) => open(i) && !!i.due_on && i.due_on < today()
+const late = (i: Item) => isLate({ ...i, cancelled_at: null })
 const dueToday = (i: Item) => open(i) && i.due_on === today()
 const free = (i: Item) => making(i) && !i.key
 
@@ -65,11 +65,15 @@ const Cover = (props: { i: Item }) => props.i.cover
   ? <span class="tile art"><img src={`/files/${props.i.cover}`} alt="" loading="lazy" /></span>
   : <TypeTile type={props.i.d!.type} />
 
+/** Status by colour and client by name, so a long list can be scanned without reading the rows. */
+const Mark = (props: { i: Item }) => <Edge tone={edgeTone({ ...props.i, cancelled_at: null })} name={props.i.client ?? 'Studio'} />
+
 const Row = (props: RowOptions & { i: Item }) => {
   const { i, user, back } = props
   const take = isStudio(user) && free(i)
   return (
     <li>
+      <Mark i={i} />
       <div class={`wk ${props.hideWho ? 'mine' : ''}`}>
         <div class="lead">{i.d ? <Cover i={i} /> : canTickTask(user, i.t!) ? <TickButton t={i.t!} back={back} /> : <span class="tick still"><Icon name="check" size={16} /></span>}</div>
         <div class="main"><a class="title" href={i.href}>{i.title}</a><div class="small muted">{i.sub}</div></div>
@@ -102,6 +106,7 @@ const Card = (props: RowOptions & { i: Item }) => {
   const { i, user, back } = props
   return (
     <li class="bcard">
+      <Mark i={i} />
       {i.cover && <span class="cover"><img src={`/files/${i.cover}`} alt="" loading="lazy" /></span>}
       {i.hold && <div><HoldChip hold={i.hold} /></div>}
       <div>
