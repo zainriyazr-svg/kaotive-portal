@@ -21,7 +21,7 @@ export const getDeliverable = (env: Env, id: string) =>
   env.DB.prepare(`${D_SELECT} WHERE d.id = ?`).bind(id).first<Deliverable>()
 
 export const listDeliverables = (env: Env, where: string, binds: unknown[] = []) =>
-  env.DB.prepare(`${D_SELECT} WHERE ${where} ORDER BY d.due_on IS NULL, d.due_on, d.created_at DESC`)
+  env.DB.prepare(`${D_SELECT} WHERE ${where} ORDER BY d.due_on IS NULL, d.due_on, d.created_at DESC, d.rowid`)
     .bind(...binds).all<Deliverable>().then((r) => r.results)
 
 const T_SELECT = `SELECT t.*, u.name AS assignee_name, d.title AS deliverable_title, c.name AS client_name, d.hold, d.cancelled_at

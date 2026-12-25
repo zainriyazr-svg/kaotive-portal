@@ -56,6 +56,8 @@ A project holds the tasks that finish something together (`src/routes/projects.t
 
 A task can also stand alone. In the database it still needs a project, so each client gets one hidden holder (`projects.single = 1`, named "Individual tasks") the first time. `project_name` is empty for those tasks, so screens show only the client.
 
+Templates (`src/routes/templates.tsx`, migration 0031) hold the usual tasks for a kind of project. Anyone in the studio can edit them under Projects > Templates. A project copies the ticked tasks once, so later edits never touch it.
+
 ## How work moves
 
 Client > project (or retainer month) > deliverable > versions. A deliverable goes To do, In progress, Internal review, Client review, Approved, Delivered.

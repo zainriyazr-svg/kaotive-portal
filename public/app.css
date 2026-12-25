@@ -472,6 +472,10 @@ details.steps-none { margin-top: 0; } .steps-none[open] > summary { display: non
 .step-note .tick, .wk .step-note .tick { width: 24px; height: 24px; margin: 0; }
 
 /* ---------- Projects ---------- */
+.t-tasks, .if-template { display: none; } .t-tasks .check { padding: 9px 0; font-size: 15px; align-items: center; }
+.from-template:has([name=template]:not([value=""]):checked) .if-template { display: block; } .from-template:has([name=template]:not([value=""]):checked) .if-empty { display: none; }
+.t-rows { list-style: none; padding: 0; display: grid; gap: 8px; } .t-rows li { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: 8px; }
+.list + .add { margin-top: 12px; }
 .pcard { display: grid; gap: 16px; align-content: start; }
 .progress { display: grid; gap: 9px; }
 .segs { display: flex; gap: 3px; height: 8px; }
@@ -527,7 +531,7 @@ details.steps-none { margin-top: 0; } .steps-none[open] > summary { display: non
   .card { padding: 20px; }
   .list.plain { margin-inline: -20px; } .list.plain > li { padding: 0 20px; } .list.plain > li + li::before { inset-inline: 20px; }
   .list > li { padding: 0 14px; } .list > li + li::before { inset-inline: 14px; }
-  .grid2 { grid-template-columns: 1fr; }
+  .grid2 { grid-template-columns: 1fr; } .t-rows li { grid-template-columns: minmax(0, 1fr) 128px; }
   .stats { grid-template-columns: 1fr 1fr; gap: 10px; }
   .stat { min-height: 96px; padding: 14px 16px; gap: 10px; } .stat b { font-size: 32px; } .stat-h { font-size: 14px; gap: 7px; }
   .toolbar { margin-top: 20px; } .tabset { gap: 20px; } .tabset a { font-size: 16px; } .switch a { padding: 0 11px; font-size: 0; gap: 0; min-height: 38px; } .tabset .tally { margin-left: 7px; }

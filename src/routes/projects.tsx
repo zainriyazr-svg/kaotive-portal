@@ -1,14 +1,17 @@
 import { Hono } from 'hono'
+import { raw } from 'hono/html'
 import type { AppEnv, Deliverable, Env } from '../types'
 import { requireInternal, requireStudio } from '../auth'
 import { isStudio } from '../access'
-import { covers, listDeliverables } from '../data'
+import { covers, listDeliverables, logEvent } from '../data'
 import { newId } from '../crypto'
 import { Layout, Title } from '../layout'
 import { Icon } from '../icons'
 import { Chip, Due, edgeTone } from '../ui'
-import { pick, STAGES, str, ymd } from '../util'
-import { DeliverableRows } from './work'
+import { notify } from '../notify'
+import { pick, STAGES, str, TYPES, ymd } from '../util'
+import { getTemplate, listTemplates, MAX_TASKS, templates, type TemplateTask } from './templates'
+import { assigneeOptions, DeliverableRows, readPerson } from './work'
 
 export type Project = {
   id: string; client_id: string; name: string; kind: 'project' | 'retainer'; status: 'active' | 'completed'; due_on: string | null
@@ -52,15 +55,15 @@ const ProjectDue = (props: { p: Project }) => !props.p.due_on ? null : (
   <Due d={{ due_on: props.p.due_on, stage: props.p.status === 'completed' ? 'delivered' : 'todo', cancelled_at: null }} />
 )
 
-const ProjectFields = (props: { p?: Project }) => (
+const ProjectFields = (props: { p: Project }) => (
   <>
-    <div><label for="name">Name <span class="req">*</span></label><input id="name" name="name" required maxlength={120} value={props.p?.name} placeholder="Brand refresh" /></div>
+    <div><label for="name">Name <span class="req">*</span></label><input id="name" name="name" required maxlength={120} value={props.p.name}/></div>
     <div class="grid2">
       <div>
         <label for="kind">Type</label>
-        <select id="kind" name="kind"><option value="project">Project</option><option value="retainer" selected={props.p?.kind === 'retainer'}>Retainer month</option></select>
+        <select id="kind" name="kind"><option value="project">Project</option><option value="retainer" selected={props.p.kind === 'retainer'}>Retainer month</option></select>
       </div>
-      <div><label for="due_on">Due date</label><input id="due_on" name="due_on" type="date" value={props.p?.due_on ?? ''} /></div>
+      <div><label for="due_on">Due date</label><input id="due_on" name="due_on" type="date" value={props.p.due_on ?? ''} /></div>
     </div>
     <p class="help">A project completes by itself when every task in it is delivered. A retainer month stays open until you complete it.</p>
   </>
@@ -68,6 +71,7 @@ const ProjectFields = (props: { p?: Project }) => (
 
 export const projects = new Hono<AppEnv>()
 projects.use('*', requireInternal)
+projects.route('/templates', templates)
 
 // ---------- All projects ----------
 projects.get('/', async (c) => {
@@ -85,7 +89,7 @@ projects.get('/', async (c) => {
   return c.html(
     <Layout title="Projects" user={user} at="/p">
       <main id="main">
-        <div class="head"><div class="head-row"><Title>Projects</Title>{studio && <a class="btn" href="/p/new"><Icon name="plus" />New project</a>}</div></div>
+        <div class="head"><div class="head-row"><Title>Projects</Title>{studio && <div class="row"><a class="btn ghost" href="/p/templates">Templates</a><a class="btn" href="/p/new"><Icon name="plus" />New project</a></div>}</div></div>
         <nav class="tabset solo" aria-label="Which projects">
           <a href="/p" aria-current={!finished ? 'page' : undefined}>Active<span class="tally">{active.length}</span></a>
           <a href="/p?show=completed" aria-current={finished ? 'page' : undefined}>Completed<span class="tally">{past.length}</span></a>
@@ -112,23 +116,63 @@ projects.get('/', async (c) => {
 })
 
 // ---------- New project ----------
+/** Tasks picked from a template arrive as "type|title", so changing the template meanwhile can't swap them. */
+const readPicked = (v: unknown): TemplateTask[] =>
+  (Array.isArray(v) ? v : [v]).flatMap((x) => {
+    const [type, ...rest] = typeof x === 'string' ? x.split('|') : []
+    const title = str(rest.join('|'), 160)
+    return title ? [{ title, type: pick(type, Object.keys(TYPES), 'other') }] : []
+  }).slice(0, MAX_TASKS)
+
 projects.get('/new', requireStudio, async (c) => {
-  const { results } = await c.env.DB.prepare('SELECT id, name FROM clients ORDER BY name').all<{ id: string; name: string }>()
+  const user = c.get('user')!
+  const [clients, list, people] = await Promise.all([
+    c.env.DB.prepare('SELECT id, name FROM clients ORDER BY name').all<{ id: string; name: string }>().then((r) => r.results),
+    listTemplates(c.env),
+    assigneeOptions(c.env),
+  ])
   const chosen = c.req.query('client')
   const error = c.req.query('error')
   return c.html(
-    <Layout title="New project" user={c.get('user')} at="/p">
+    <Layout title="New project" user={user} at="/p">
       <main id="main" class="narrow">
         <div class="head"><div class="crumbs"><a href="/p">Projects</a></div><Title>New project</Title></div>
-        {results.length === 0 ? <div class="empty"><p>Add a client first.</p><a class="btn" href="/clients/new"><Icon name="plus" />New client</a></div> : (
-          <form method="post" action="/p" class="card fields">
+        {clients.length === 0 ? <div class="empty"><p>Add a client first.</p><a class="btn" href="/clients/new"><Icon name="plus" />New client</a></div> : (
+          <form method="post" action="/p" class="card fields from-template">
             {error && <div class="error" role="alert">{error}</div>}
-            <div>
-              <label for="client_id">Client <span class="req">*</span></label>
-              <select id="client_id" name="client_id" required><option value="" disabled selected={!chosen}>Choose a client</option>{results.map((x) => <option value={x.id} selected={x.id === chosen}>{x.name}</option>)}</select>
+            <fieldset>
+              <legend class="label">What kind of project</legend>
+              <div class="picks">
+                {list.map((t) => <label class="pick"><input type="radio" name="template" value={t.id} /><Icon name="layers" size={17} />{t.name}</label>)}
+                <label class="pick"><input type="radio" name="template" value="" checked /><Icon name="plus" size={17} />Start empty</label>
+              </div>
+              <p class="help">Fills in the usual tasks for you. <a href="/p/templates">Edit templates</a></p>
+            </fieldset>
+            {list.map((t) => (
+              <fieldset class="t-tasks" data-template={t.id}>
+                <legend class="label">Tasks to add</legend>
+                {t.tasks.map((x) => <label class="check"><input type="checkbox" name={`tasks_${t.id}`} value={`${x.type}|${x.title}`} checked /><span>{x.title}</span></label>)}
+              </fieldset>
+            ))}
+            <div class="grid2">
+              <div>
+                <label for="client_id">Client <span class="req">*</span></label>
+                <select id="client_id" name="client_id" required><option value="" disabled selected={!chosen}>Choose a client</option>{clients.map((x) => <option value={x.id} selected={x.id === chosen}>{x.name}</option>)}</select>
+              </div>
+              <div><label for="name">Name <span class="req">*</span></label><input id="name" name="name" required maxlength={120} placeholder="Brand refresh" /></div>
+              <div><label for="due_on">Due date</label><input id="due_on" name="due_on" type="date" /></div>
+              <div class="if-empty"><label for="kind">Type</label><select id="kind" name="kind"><option value="project">Project</option><option value="retainer">Retainer month</option></select></div>
+              <div class="if-template">
+                <label for="assignee_id">Who does the tasks</label>
+                <select id="assignee_id" name="assignee_id">
+                  <option value="">Anyone can take them</option>
+                  {people.map((p) => <option value={p.id}>{p.id === user.id ? 'Me' : p.name}{p.role === 'freelancer' ? ' (freelancer)' : ''}</option>)}
+                </select>
+              </div>
             </div>
-            <ProjectFields />
             <button class="btn" type="submit"><Icon name="plus" />Create project</button>
+            {/* Shows only the picked template's tasks, without needing any script. */}
+            <style>{raw(list.map((t) => `.from-template:has([name=template][value="${t.id}"]:checked) [data-template="${t.id}"]{display:block}`).join(''))}</style>
           </form>
         )}
       </main>
@@ -137,14 +181,37 @@ projects.get('/new', requireStudio, async (c) => {
 })
 
 projects.post('/', requireStudio, async (c) => {
-  const f = await c.req.parseBody()
+  const user = c.get('user')!
+  const f = await c.req.parseBody({ all: true })
   const clientId = str(f.client_id)
   const name = str(f.name, 120)
-  if (!clientId || !(await c.env.DB.prepare('SELECT 1 FROM clients WHERE id = ?').bind(clientId).first())) return c.notFound()
+  const client = clientId && (await c.env.DB.prepare('SELECT name FROM clients WHERE id = ?').bind(clientId).first<{ name: string }>())
+  if (!client) return c.notFound()
   if (!name) return c.redirect(`/p/new?client=${clientId}&error=${encodeURIComponent('Give the project a name.')}`)
+  const picked = str(f.template, 60)
+  const template = picked ? await getTemplate(c.env, picked) : null
+  if (picked && !template) return c.redirect(`/p/new?client=${clientId}&error=${encodeURIComponent('That template was deleted. Pick another one.')}`)
+  const todo = template ? readPicked(f[`tasks_${template.id}`]) : []
+  const { assignee_id } = template ? await readPerson(c.env, f) : { assignee_id: null }
   const id = newId('p')
-  await c.env.DB.prepare('INSERT INTO projects (id, client_id, name, kind, due_on) VALUES (?, ?, ?, ?, ?)')
-    .bind(id, clientId, name, pick(f.kind, ['project', 'retainer'], 'project'), ymd(f.due_on)).run()
+  await c.env.DB.batch([
+    c.env.DB.prepare('INSERT INTO projects (id, client_id, name, kind, due_on) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, clientId, name, template?.kind ?? pick(f.kind, ['project', 'retainer'], 'project'), ymd(f.due_on)),
+    ...todo.flatMap((x) => {
+      const did = newId('d')
+      return [
+        c.env.DB.prepare('INSERT INTO deliverables (id, project_id, title, type, assignee_id, created_by) VALUES (?, ?, ?, ?, ?, ?)').bind(did, id, x.title, x.type, assignee_id, user.id),
+        logEvent(c.env, did, user.name, 'created this task'),
+      ]
+    }),
+  ])
+  // One email for the lot. Freelancers can't open projects, so theirs goes to their own list.
+  if (assignee_id && todo.length) {
+    const freelancer = !!(await c.env.DB.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'freelancer'").bind(assignee_id).first())
+    notify(c, { id: '', client_id: '', assignee_id }, ['assignee'], {
+      subject: `New work for ${client.name}`, line: `${user.name} gave you ${todo.length === 1 ? 'a task' : `${todo.length} tasks`} for ${client.name}.`, quote: todo.map((x) => x.title).join('\n'), path: freelancer ? '/' : `/p/${id}`,
+    })
+  }
   return c.redirect(`/p/${id}`)
 })
 

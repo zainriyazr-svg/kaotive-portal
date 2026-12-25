@@ -215,18 +215,7 @@ clients.get('/:id', async (c) => {
                   ))}
                 </ul>
               )}
-              <details class="adder" open={projects.length === 0}>
-              <summary><Icon name="plus" />Add a project</summary>
-              <form method="post" action="/p" class="card fields">
-                <input type="hidden" name="client_id" value={id} />
-                <div><label for="pname">Name</label><input id="pname" name="name" required maxlength={120} placeholder="January retainer" /></div>
-                <div class="grid2">
-                  <div><label for="kind">Type</label><select id="kind" name="kind"><option value="project">Project</option><option value="retainer">Retainer month</option></select></div>
-                  <div><label for="pdue">Due date</label><input id="pdue" name="due_on" type="date" /></div>
-                </div>
-                <button class="btn" type="submit">Add project</button>
-              </form>
-              </details>
+              <a class="add" href={`/p/new?client=${id}`}><Icon name="plus" />Add a project</a>
             </section>
 
             <section>

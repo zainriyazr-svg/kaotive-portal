@@ -569,6 +569,44 @@ test('projects: complete when everything is delivered, open again when there is 
   for (const who of ['rev', 'free2', 'a']) for (const at of ['/p', `/p/${p}`, `/p/${p}/complete`]) assert.equal((await P[who].post(at, { client_id: 'ca', name: 'x' })).status, 404, `${who} ${at}`)
 })
 
+test('project templates: pick a kind and its tasks are there, and templates are easy to change', async () => {
+  const form = await P.team.page('/p/new?client=ca')
+  for (const s of ['Website', 'Framer setup', 'Social media month', 'Start empty']) assert.ok(form.includes(s), s)
+  const start = async (pairs) => {
+    const r = await P.team.req('/p', { method: 'POST', body: new URLSearchParams([['client_id', 'ca'], ...pairs]) })
+    return r.headers.get('location')
+  }
+  const made = (at) => sql(`SELECT d.title, d.type, d.stage, d.assignee_id FROM deliverables d WHERE d.project_id='${at.split('/')[2]}' ORDER BY d.rowid`)
+  // Only the ticked tasks of the picked template, in order, for the person chosen
+  const site = await start([['name', 'SITEJOB'], ['template', 'pt_website'], ['tasks_pt_website', 'web|Framer setup'], ['tasks_pt_website', 'reel|Video | teaser'], ['tasks_pt_website', 'nonsense|Images'], ['tasks_pt_branding', 'branding|Logo'], ['assignee_id', 'team']])
+  assert.deepEqual(made(site), [['Framer setup', 'web'], ['Video | teaser', 'reel'], ['Images', 'other']].map(([title, type]) => ({ title, type, stage: 'todo', assignee_id: 'team' })))
+  const page = await P.team.page(site)
+  assert.ok(page.includes('0 of 3 tasks delivered') && page.indexOf('Framer setup') < page.indexOf('Images'))
+  const month = await start([['name', 'SOCIALJOB'], ['template', 'pt_social'], ['tasks_pt_social', 'reel|Reel']])
+  assert.equal(sql(`SELECT kind FROM projects WHERE id='${month.split('/')[2]}'`)[0].kind, 'retainer')
+  assert.deepEqual(made(await start([['name', 'EMPTYJOB'], ['template', ''], ['tasks_pt_website', 'web|Framer setup']])), [])
+  assert.match(await start([['name', 'x'], ['template', 'gone']]), /error=/)
+
+  // Editing: empty lines go, and projects already started stay as they are
+  const save = (id, pairs) => P.team.req(`/p/templates/${id}`, { method: 'POST', body: new URLSearchParams(pairs) }).then((r) => r.headers.get('location'))
+  const at = await save('new', [['name', 'Packaging'], ['kind', 'project'], ['title', 'Box'], ['type', 'print'], ['title', ''], ['type', 'static'], ['title', 'Label'], ['type', 'print']])
+  const id = at.match(/templates\/([^?]+)/)[1]
+  const tasks = () => JSON.parse(sql(`SELECT tasks FROM project_templates WHERE id='${id}'`)[0].tasks).map((t) => t.title)
+  assert.deepEqual(tasks(), ['Box', 'Label'])
+  await save(id, [['name', 'Packaging'], ['title', 'Box'], ['type', 'print']])
+  assert.deepEqual(tasks(), ['Box'])
+  assert.match(await save(id, [['name', 'Packaging'], ['title', ' '], ['type', 'print']]), /error=/)
+  await save('pt_website', [['name', 'Website'], ['title', 'Changed'], ['type', 'web']])
+  assert.equal(made(site).length, 3)
+  await P.team.post(`/p/templates/${id}/delete`)
+  assert.equal(await P.team.status(`/p/templates/${id}`), 404)
+  for (const who of ['rev', 'free2', 'a']) {
+    for (const p of ['/p/templates', '/p/templates/new', '/p/templates/pt_website']) assert.equal(await P[who].status(p), 404, `${who} ${p}`)
+    assert.equal((await P[who].post('/p/templates/pt_website', { name: 'x', title: 'x' })).status, 404)
+    assert.equal((await P[who].post('/p/templates/pt_website/delete')).status, 404)
+  }
+})
+
 test('tasks can stand alone, or move into a project of the same client', async () => {
   const d = await make('ONEOFF', { project_id: 'client:ca' }), e = await make('ONEOFF2', { project_id: 'client:ca' })
   assert.equal((await P.team.post('/d', { title: 'x', project_id: 'client:nope' })).status, 404)
