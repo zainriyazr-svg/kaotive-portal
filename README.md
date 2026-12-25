@@ -44,7 +44,7 @@ Colour means status and nothing else. Use `Chip` from `src/ui.tsx` with one of i
 | Orange | On hold, or due soon |
 | Red | Blocked or late |
 
-Every task row and card starts with `Edge`, a 4px bar in the colour from `edgeTone()`: late is red, then a hold, then the stage. In lists that mix clients it also carries the client's name, written upwards. Clients see the edge in their own simple statuses, never that something is late.
+Every task row and card starts with `Edge`, a 4px bar in the colour from `edgeTone()`: late is red, then a hold, then the stage. Clients see the edge in their own simple statuses, never that something is late.
 
 People, clients and work types stay neutral. The dashboard tiles only light up when there is something in them.
 

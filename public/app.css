@@ -366,14 +366,10 @@ dialog .row .btn { flex: 1; }
 .notice.undo { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 8px; overflow-wrap: anywhere; }
 .notice.undo .btn { white-space: nowrap; }
 
-/* The status edge: scan the list by colour. The client's name reads upwards beside it. */
-.edge { --w: 4px; position: absolute; inset: 0 auto 0 0; width: var(--w); border-radius: inherit; border-start-end-radius: 0; border-end-end-radius: 0; overflow: hidden; }
-.edge::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--c); }
+/* The status edge: scan the list by colour. */
+.edge { position: absolute; inset: 0 auto 0 0; width: 24px; border-radius: inherit; border-start-end-radius: 0; border-end-end-radius: 0; background: linear-gradient(var(--c), var(--c)) no-repeat 0 / 4px 100%; pointer-events: none; } /* wider than the bar, so it follows the rounded corners */
 .edge.t-red { --c: #ff5a52; } /* stronger than the chip red, so a thin bar never passes for orange */
-.edge.named { --w: 36px; display: grid; place-items: center; padding: 6px 0 6px 4px; background: rgb(255 255 255 / .045); color: var(--soft); }
-.edge.named span { writing-mode: vertical-rl; rotate: 180deg; max-width: 28px; max-height: 100%; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; text-align: center; font-size: 12px; line-height: 14px; font-weight: 500; }
-.list > li:has(> .named) { padding-left: 50px; }
-.list > li:has(> .edge) + li::before { inset-inline-start: 0; }
+.list > li:has(> .edge) + li::before { inset-inline-start: 4px; }
 
 /* ---------- Task page: tabs, views, filters, week ---------- */
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; margin: 28px auto 20px; border-bottom: 1px solid var(--line); }
@@ -438,7 +434,6 @@ legend { padding: 0; }
 .bcard .cover { display: block; margin: -10px -10px 0; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 10; background: var(--raised); } .bcard .cover img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
 .bcard form { position: relative; z-index: 1; }
 .bcard { box-shadow: var(--edge); position: relative; background: var(--surface); border-radius: 16px; padding: 16px; display: grid; gap: 14px; }
-.bcard:has(> .named) { padding-left: 50px; } .bcard:has(> .named) .cover { margin-left: -6px; }
 .bcard .title { display: block; line-height: 1.35; margin-bottom: 3px; }
 .bcard .foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; min-height: 49px; }
 .tasks { display: flex; align-items: center; gap: 10px; white-space: nowrap; }

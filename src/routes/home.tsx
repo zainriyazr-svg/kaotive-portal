@@ -29,11 +29,11 @@ const keyOf = (x: { assignee_id: string | null; external_name: string | null }) 
 
 const fromDeliverable = (d: Deliverable, cover?: string): Item => ({
   href: `/d/${d.id}`, title: d.title, who: d.assignee_name ?? d.external_name, key: keyOf(d), client: d.client_name, due_on: d.due_on, stage: d.stage, hold: d.hold, cover, d,
-  sub: TYPES[d.type] ?? 'Other',
+  sub: join(d.client_name, TYPES[d.type] ?? 'Other'),
 })
 const fromTask = (t: Task): Item => ({
   href: `/t/${t.id}`, title: t.title, who: t.assignee_name ?? t.external_name, key: keyOf(t), client: t.client_name, due_on: t.due_on, stage: 'todo', hold: t.hold, t,
-  sub: t.deliverable_id ? `Step in ${t.deliverable_title}` : 'Studio task',
+  sub: t.deliverable_id ? join(t.client_name, `Step in ${t.deliverable_title}`) : 'Studio',
 })
 
 // ---------- What counts as what ----------
@@ -65,8 +65,8 @@ const Cover = (props: { i: Item }) => props.i.cover
   ? <span class="tile art"><img src={`/files/${props.i.cover}`} alt="" loading="lazy" /></span>
   : <TypeTile type={props.i.d!.type} />
 
-/** Status by colour and client by name, so a long list can be scanned without reading the rows. */
-const Mark = (props: { i: Item }) => <Edge tone={edgeTone({ ...props.i, cancelled_at: null })} name={props.i.client ?? 'Studio'} />
+/** Status by colour, so a long list can be scanned without reading the rows. */
+const Mark = (props: { i: Item }) => <Edge tone={edgeTone({ ...props.i, cancelled_at: null })} />
 
 const Row = (props: RowOptions & { i: Item }) => {
   const { i, user, back } = props

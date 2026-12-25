@@ -49,10 +49,8 @@ export const isLate = (d: Pick<Deliverable, 'due_on' | 'stage' | 'cancelled_at'>
 export const edgeTone = (d: Pick<Deliverable, 'due_on' | 'stage' | 'hold' | 'cancelled_at'>): Tone =>
   d.cancelled_at ? 'grey' : isLate(d) || d.hold === 'blocked' ? 'red' : d.hold ? 'orange' : STAGE_LOOK[d.stage].tone
 
-/** The coloured left edge of a row or card, first inside its <li>. `name` adds the client beside it, reading upwards. */
-export const Edge = (props: { tone: Tone; name?: string }) => (
-  <span class={`edge t-${props.tone} ${props.name ? 'named' : ''}`} title={props.name}>{props.name && <span>{props.name}</span>}</span>
-)
+/** The coloured left edge of a row or card, first inside its <li>. */
+export const Edge = (props: { tone: Tone }) => <span class={`edge t-${props.tone}`}></span>
 
 export const StageBar = (props: { stage: Stage }) => {
   const at = STAGES.findIndex((s) => s.id === props.stage)
