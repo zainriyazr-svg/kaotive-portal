@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
+import { checksum, drawQr, isDark, readPayQr } from '../src/finance/qr.ts'
 import { money, nextMonth, parseMoney, split, totals, trimmed } from '../src/finance/money.ts'
 
 const PORT = 8798
@@ -80,6 +81,22 @@ function words(buf) {
   const s = Buffer.from(buf).toString('latin1')
   return [...s.matchAll(/<([0-9a-f]*)> Tj/g)].map((m) => new TextDecoder('windows-1252').decode(Buffer.from(m[1], 'hex'))).join('\n')
 }
+/** A made-up PayMV code: right shape, no real account. */
+const tag = (id, v) => id + String(v.length).padStart(2, '0') + v
+const payQr = (name = 'EXAMPLE STUDIO', country = 'MV') => {
+  const s = tag('00', '01') + tag('01', '11') + tag('26', tag('00', 'mv.favara.mpqr') + tag('03', '7700000000001')) + tag('52', '0000') + tag('53', '462') + tag('58', country) + tag('59', name) + '6304'
+  return s + checksum(s)
+}
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+async function upload(who, path, fields, bytes, name = 'slip.png') {
+  const f = new FormData()
+  for (const [k, v] of Object.entries(fields)) f.append(k, v)
+  if (bytes) f.append('slip', new Blob([bytes]), name)
+  const r = await who.req(path, { method: 'POST', body: f })
+  const to = new URL(r.headers.get('location') ?? '/', BASE)
+  return { status: r.status, done: to.searchParams.get('done'), error: to.searchParams.get('error') }
+}
+const pdfWords = async (path) => words(await (await P.owner.req(path)).arrayBuffer())
 const settings = (extra = {}) => ({
   business_name: 'Kaotive Studio', address: 'Male, Maldives', email: 'hello@example.com', phone: '', tin: '', bank_mvr: 'BML\nKaotive Studio\n7700000000001', bank_usd: '', quote_terms: '', invoice_terms: '',
   gst: '8', quote_days: '14', invoice_days: '7', prefix_quote: 'KS', next_quote: '16', prefix_invoice: 'INV', next_invoice: '1', prefix_receipt: 'RCT', next_receipt: '1', prefix_credit: 'CN', next_credit: '1', ...extra,
@@ -103,8 +120,8 @@ test('nobody but the owner reaches any part of Finance', async () => {
   for (const k of ['owner', 'team', 'rev', 'free', 'a']) P[k] = await login(`${k}@example.com`)
   await P.owner.page('/finance')
   const id = await make({ title: 'SECRETQUOTE' })
-  const gets = ['', '/invoices', '/quotes', '/payments', '/retainers', '/clients', '/clients/ca', '/settings', '/new', `/docs/${id}`, `/docs/${id}/pdf`, `/docs/${id}/edit`, '/payments/x/pdf', '/export/invoices.csv', '/export/quotes.csv', '/export/payments.csv']
-  const posts = ['/docs', `/docs/${id}`, ...['issue', 'delete', 'send', 'remind', 'mark-sent', 'accept', 'decline', 'bill', 'copy', 'void', 'pay', 'refund', 'credit'].map((x) => `/docs/${id}/${x}`), '/payments/x/send', '/payments/x/void', '/projects/pa/hold', '/clients/ca', '/retainers', '/retainers/x/stop', '/settings']
+  const gets = ['', '/invoices', '/quotes', '/payments', '/retainers', '/clients', '/clients/ca', '/settings', '/new', `/docs/${id}`, `/docs/${id}/pdf`, `/docs/${id}/edit`, '/payments/x/pdf', '/slips/x', '/export/invoices.csv', '/export/quotes.csv', '/export/payments.csv']
+  const posts = ['/docs', `/docs/${id}`, ...['issue', 'delete', 'send', 'remind', 'mark-sent', 'accept', 'decline', 'bill', 'copy', 'void', 'pay', 'refund', 'credit'].map((x) => `/docs/${id}/${x}`), '/payments/x/send', '/payments/x/void', '/payments/x/slip', '/slips/x/remove', '/settings/qr', '/settings/qr/remove', '/projects/pa/hold', '/clients/ca', '/retainers', '/retainers/x/stop', '/settings']
   for (const who of ['team', 'rev', 'free', 'a']) {
     for (const p of gets) { const r = await P[who].req(`/finance${p}`); assert.equal(r.status, 404, `${who} GET ${p}`); assert.ok(!(await r.text()).includes('SECRETQUOTE')) }
     for (const p of posts) assert.equal((await P[who].post(`/finance${p}`, form())).status, 404, `${who} POST ${p}`)
@@ -126,7 +143,7 @@ test('quote to deposit to balance: nothing typed twice, and every number adds up
   assert.equal((await P.owner.post(`${at(q)}/issue`)).done, 'issued')
   assert.equal(row(q).number, `KS-${year}-0016`, 'carries on from Zoho')
   const w = words(await (await P.owner.req(`${at(q)}/pdf`)).arrayBuffer())
-  for (const s of ['Quote', 'Reef Cafe', '4,050.01', 'Deposit (50%): MVR 2,025.01', 'Balance on delivery (50%): MVR 2,025.00', 'Discount 10%']) assert.ok(w.includes(s), s)
+  for (const s of ['Quotation', 'Reef Cafe', 'MVR 4,050.01', 'Deposit, 50%', 'MVR 2,025.01', 'Balance on delivery, 50%', 'MVR 2,025.00', 'Discount 10%']) assert.ok(w.includes(s), s)
   assert.ok(!w.includes('GST') && !w.includes('TIN'))
 
   assert.equal((await P.owner.post(`${at(q)}/bill`)).status, 404, 'not before they accept')
@@ -144,7 +161,7 @@ test('quote to deposit to balance: nothing typed twice, and every number adds up
   assert.equal(row(one).number, `INV-${year}-0001`)
   assert.equal(row(one).due_on, shift(7))
   const i = words(await (await P.owner.req(`${at(one)}/pdf`)).arrayBuffer())
-  for (const s of ['Invoice', '7700000000001', `Please use INV-${year}-0001 as the reference.`, `KS-${year}-0016`]) assert.ok(i.includes(s), s)
+  for (const s of ['Invoice', '7700000000001', 'Use this reference', `INV-${year}-0001`, `KS-${year}-0016`]) assert.ok(i.includes(s), s)
   assert.ok(!i.includes('Tax Invoice'))
   P.first = one
   P.second = two
@@ -317,4 +334,67 @@ test('a long document runs onto more pages, and the PDF is well formed', async (
   const font = s.match(/\/Length (\d+) \/Length1 (\d+)[^>]*>>\nstream\n/)
   const from = font.index + font[0].length
   assert.equal(inflateSync(buf.subarray(from, from + Number(font[1]))).length, Number(font[2]))
+})
+
+test('the QR code is checked, frozen on issued invoices, and only on rufiyaa ones', async () => {
+  assert.equal(checksum('123456789'), '29B1')
+  assert.deepEqual(readPayQr(payQr()), { name: 'EXAMPLE STUDIO' })
+  for (const bad of ['', 'https://example.com', payQr('X', 'SG'), payQr().replace('EXAMPLE', 'EXAMPLF')]) assert.equal(readPayQr(bad), null, bad)
+  const q = drawQr(payQr())
+  assert.deepEqual([isDark(q, 0, 0), isDark(q, 1, 1), isDark(q, 3, 3), isDark(q, 0, 7)], [true, false, true, false])
+
+  const plain = await invoice({ title: 'Before the code' })
+  assert.ok((await P.owner.post('/finance/settings/qr', { payload: 'https://example.com' })).error)
+  assert.equal((await P.owner.post('/finance/settings/qr', { payload: payQr() })).done, 'qr')
+  assert.ok((await P.owner.page('/finance/settings')).includes('EXAMPLE STUDIO'))
+  const id = await invoice({ title: 'With the code' })
+  const scan = 'Scan to pay'
+  assert.ok((await pdfWords(`${at(id)}/pdf`)).includes(scan))
+  assert.ok(!(await pdfWords(`${at(plain)}/pdf`)).includes(scan), 'older invoices stay as sent')
+  assert.ok(!(await pdfWords(`${at(await make({ kind: 'invoice', currency: 'USD' }))}/pdf`)).includes(scan))
+  assert.equal((await P.owner.post('/finance/settings/qr/remove')).done, 'noqr')
+  assert.ok((await pdfWords(`${at(id)}/pdf`)).includes(scan))
+})
+
+test('transfer slips: saved with the payment, owner only, checked and spotted when used twice', async () => {
+  const id = await invoice({ title: 'Slip job' })
+  const fields = { amount: '1000', paid_on: today, method: 'BML transfer', reference: 'SLIP1' }
+  assert.match((await upload(P.owner, `${at(id)}/pay`, fields, Buffer.from('<svg onload=alert(1)>'))).error, /picture/)
+  assert.match((await upload(P.owner, `${at(id)}/pay`, fields, Buffer.concat([PNG, Buffer.alloc(10 * 1024 * 1024)]))).error, /10 MB/)
+  assert.equal(inv(id).balance, inv(id).total, 'a bad slip records nothing')
+  assert.equal((await upload(P.owner, `${at(id)}/pay`, fields, PNG)).done, 'paid')
+  const slip = sql('SELECT * FROM fin_slips')[0]
+  const r = await P.owner.req(`/finance/slips/${slip.id}`)
+  assert.equal(r.headers.get('content-type'), 'image/png')
+  assert.deepEqual(Buffer.from(await r.arrayBuffer()), PNG)
+  for (const who of ['team', 'rev', 'free', 'a']) {
+    assert.equal((await P[who].req(`/finance/slips/${slip.id}`)).status, 404)
+    assert.equal((await P[who].post(`/finance/slips/${slip.id}/remove`)).status, 404)
+  }
+  assert.ok(!(await P.owner.page(at(id))).includes('counted twice'))
+
+  const other = await invoice({ title: 'Other job' })
+  assert.equal((await pay(other, '500', { reference: 'SOMETHING ELSE' })).done, 'paid')
+  const p2 = sql(`SELECT id FROM fin_payments WHERE invoice_id='${other}'`)[0].id
+  assert.ok((await upload(P.owner, `/finance/payments/${p2}/slip`, {})).error)
+  assert.equal((await upload(P.owner, `/finance/payments/${p2}/slip`, {}, PNG)).done, 'slip')
+  assert.ok((await P.owner.page(at(other))).includes('counted twice'))
+  assert.equal((await P.owner.post(`/finance/slips/${slip.id}/remove`)).done, 'unslipped')
+  assert.equal((await P.owner.req(`/finance/slips/${slip.id}`)).status, 404)
+  assert.ok(!(await P.owner.page(at(other))).includes('counted twice'))
+})
+
+test('PAID is stamped on receipts and paid invoices, and the original stays clean', async () => {
+  const id = await invoice({ title: 'Stamp job' }, [['Work', '1', '100']])
+  const has = (w, x) => w.split('\n').includes(x)
+  await pay(id, '40', { reference: '' })
+  assert.ok(!has(await pdfWords(`${at(id)}/pdf`), 'PAID'))
+  await pay(id, '60', { reference: '' })
+  const [one, two] = sql(`SELECT id FROM fin_payments WHERE invoice_id='${id}' ORDER BY rowid`)
+  assert.ok(has(await pdfWords(`/finance/payments/${one.id}/pdf`), 'PART PAID'))
+  assert.ok(has(await pdfWords(`/finance/payments/${two.id}/pdf`), 'PAID'))
+  assert.ok(has(await pdfWords(`${at(id)}/pdf`), 'PAID'))
+  assert.ok(!has(await pdfWords(`${at(id)}/pdf?original=1`), 'PAID'))
+  await P.owner.post(`/finance/payments/${two.id}/void`, { reason: 'Bounced' })
+  assert.ok(!has(await pdfWords(`${at(id)}/pdf`), 'PAID'), 'the stamp goes when the payment does')
 })

@@ -43,7 +43,10 @@ Quotes, invoices, receipts, credit notes, retainers and payment tracking, in pla
 - A draft gets its number when it's issued. From then on, database triggers in migration 0010 refuse any change to it. Mistakes are voided or credited, and stay in the records.
 - Quotes start at KS-0016, after the last one in Zoho (KS-2026-0015).
 - GST is off until it's turned on in Finance settings. Then invoices become tax invoices. Have an accountant check them against MIRA's rules first.
-- PDFs are made by `src/finance/pdf-writer.ts`, which is small enough for the free plan's processing limit. It prints Latin letters only, so Thaana is refused when you save.
+- PDFs are made by `src/finance/pdf-writer.ts`, which is small enough for the free plan's processing limit. It prints Latin letters only, so Thaana is refused when you save. The layout is in `src/finance/documents.ts`.
+- The BML QR code is added in Finance settings from a picture. The browser reads it (`public/vendor/jsqr.js`), the server checks it's a real PayMV code (`src/finance/qr.ts`), and it's redrawn exactly as is on rufiyaa invoices. Like the bank details, it's frozen on each invoice when issued.
+- Clients' transfer slips are kept in R2 under `finance/slips/` and are owner only. They need R2 turned on; payments work without it.
+- Receipts and fully paid invoices get a PAID stamp. `/finance/docs/:id/pdf?original=1` gives the invoice without it.
 - A cron job at 8 AM Maldives time drafts retainer invoices and emails the owner about overdue ones.
 - Holding final files sets `projects.release_hold`. The team only sees "Release pending".
 

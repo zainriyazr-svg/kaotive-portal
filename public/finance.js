@@ -62,3 +62,85 @@ if (navigator.canShare?.({ files: [probe] })) {
     })
   }
 }
+
+// ---------- One picture: drop, paste or choose ----------
+const zones = [...document.querySelectorAll('[data-slip]')]
+const say = (text) => { const live = document.getElementById('live'); if (live) live.textContent = text }
+
+function put(zone, file) {
+  const input = zone.querySelector('input')
+  const ok = input.accept.split(',').includes(file.type)
+  const picked = zone.querySelector('.fin-picked')
+  picked.hidden = false
+  const text = picked.querySelector('span'), img = picked.querySelector('img')
+  img.hidden = true
+  if (!ok) { input.value = ''; text.textContent = `${file.name || 'That'} isn't a type we can use.`; say(text.textContent); return }
+  const box = new DataTransfer()
+  box.items.add(file)
+  input.files = box.files
+  text.textContent = file.name || 'Pasted picture'
+  say(`Added ${text.textContent}`)
+  if (file.type.startsWith('image/')) {
+    const r = new FileReader()
+    r.onload = () => { img.src = r.result; img.hidden = false; if (zone.dataset.qr) readQr(zone, r.result) }
+    r.readAsDataURL(file)
+  }
+}
+
+/** Finds the QR code in the picture, here in the browser. Only the text inside it is sent. */
+function readQr(zone, src) {
+  const form = zone.closest('form'), says = form.querySelector('[data-qr-says]')
+  says.textContent = 'Reading the code…'
+  const pic = new Image()
+  pic.onload = () => {
+    let found = null
+    for (const side of [1000, 600, 1600]) {
+      const k = Math.min(1, side / Math.max(pic.width, pic.height))
+      const cv = Object.assign(document.createElement('canvas'), { width: Math.round(pic.width * k), height: Math.round(pic.height * k) })
+      const g = cv.getContext('2d')
+      g.drawImage(pic, 0, 0, cv.width, cv.height)
+      found = window.jsQR?.(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height)
+      if (found?.data) break
+    }
+    if (!found?.data) { says.textContent = "We couldn't find a QR code in that picture. Try a sharper one."; return }
+    form.payload.value = found.data
+    form.querySelector('input[type=file]').disabled = true
+    form.submit()
+  }
+  pic.src = src
+}
+
+for (const zone of zones) {
+  const input = zone.querySelector('input'), drop = zone.querySelector('.drop')
+  input.addEventListener('change', () => { if (input.files[0]) put(zone, input.files[0]) })
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over') })
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'))
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) put(zone, e.dataTransfer.files[0]) })
+  zone.querySelector('[data-slip-clear]').addEventListener('click', () => { input.value = ''; zone.querySelector('.fin-picked').hidden = true })
+  // Phones have no Ctrl+V, so they get a button.
+  const paste = zone.querySelector('[data-slip-paste]')
+  if (navigator.clipboard?.read && matchMedia('(pointer: coarse)').matches) {
+    paste.hidden = false
+    paste.addEventListener('click', async () => {
+      try {
+        for (const item of await navigator.clipboard.read()) {
+          const type = item.types.find((t) => t.startsWith('image/'))
+          if (type) return put(zone, new File([await item.getType(type)], 'Pasted picture', { type }))
+        }
+        paste.textContent = 'No picture copied yet'
+      } catch {
+        paste.textContent = "Couldn't paste. Tap the box to choose it"
+      }
+      setTimeout(() => { paste.textContent = 'Paste picture' }, 2500)
+    })
+  }
+}
+document.addEventListener('paste', (e) => {
+  const file = [...(e.clipboardData?.files ?? [])][0]
+  const zone = document.activeElement?.closest?.('[data-slip]') ?? zones.find((z) => z.offsetParent)
+  if (!file || !zone) return
+  e.preventDefault()
+  put(zone, file)
+})
+// A picture dropped beside the box shouldn't open over the page.
+if (zones.length) for (const type of ['dragover', 'drop']) addEventListener(type, (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() })

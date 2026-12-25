@@ -15,9 +15,15 @@ CREATE TABLE fin_settings (
   quote_days       INTEGER NOT NULL DEFAULT 14,
   invoice_days     INTEGER NOT NULL DEFAULT 7,
   quote_terms      TEXT NOT NULL DEFAULT '',
-  invoice_terms    TEXT NOT NULL DEFAULT ''
+  invoice_terms    TEXT NOT NULL DEFAULT '',
+  website          TEXT NOT NULL DEFAULT '',
+  tagline          TEXT NOT NULL DEFAULT '',
+  pay_qr           TEXT,                          -- the text inside the PayMV QR code, exactly as the bank made it
+  pay_qr_bits      TEXT                           -- the same code as squares, ready to draw
 );
-INSERT INTO fin_settings (id, business_name, quote_terms) VALUES (1, 'Kaotive Studio', 'Includes 2 rounds of revisions.');
+-- The same details as the last invoice layout in Zoho.
+INSERT INTO fin_settings (id, business_name, address, website, tagline, quote_terms)
+  VALUES (1, 'Kaotive Studios', 'Malé, Maldives', 'www.kaotive.com', 'Bringing ideas into focus', 'Includes 2 rounds of revisions.');
 
 -- Numbers are handed out only when a document is issued, so there are never gaps.
 CREATE TABLE fin_counters (
@@ -120,6 +126,20 @@ CREATE TABLE fin_payments (
   CHECK ((kind = 'payment') = (number IS NOT NULL))
 );
 CREATE INDEX fin_payments_invoice ON fin_payments(invoice_id);
+
+-- The transfer slip a client sent, kept with the payment it proves.
+CREATE TABLE fin_slips (
+  id           TEXT PRIMARY KEY,
+  payment_id   TEXT NOT NULL REFERENCES fin_payments(id),
+  name         TEXT NOT NULL,
+  mime         TEXT NOT NULL,
+  size         INTEGER NOT NULL,
+  hash         TEXT NOT NULL,
+  storage_key  TEXT NOT NULL UNIQUE,
+  created_at   INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX fin_slips_payment ON fin_slips(payment_id);
+CREATE INDEX fin_slips_hash ON fin_slips(hash);
 
 CREATE TABLE fin_events (
   id          TEXT PRIMARY KEY,

@@ -48,3 +48,12 @@
   .fin-table .hide-s { display: none; }
   .fin-inline { flex-wrap: wrap; }
 }
+
+/* ---------- Transfer slips and the QR code ---------- */
+.fin-drop > * + * { margin-top: 10px; } .fin-addslip { margin: 16px 0; }
+.fin-picked { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 10px; border-radius: 14px; background: var(--raised); }
+.fin-picked img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; display: block; }
+.fin-picked > span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.fin-alike { margin-top: 10px; }
+.fin-qr { display: flex; align-items: center; gap: 20px; } .fin-qr svg { width: 128px; border-radius: 10px; flex: none; }
+.fin-drop [hidden], .fin-picked[hidden] { display: none; }
