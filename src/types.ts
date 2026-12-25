@@ -116,6 +116,14 @@ export type Comment = {
   author_name: string
   body: string
   created_at: number
+  // Set when the comment points at something on a file. See src/marks.ts.
+  file_id: string | null
+  at_ms: number | null
+  x: number | null
+  y: number | null
+  drawing: string | null
+  /** 1 when the client wrote it, 0 when we did. */
+  by_client: number
 }
 
 export type Decision = {

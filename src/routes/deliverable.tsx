@@ -1,13 +1,14 @@
 import { Hono, type Context } from 'hono'
-import type { AppEnv, Deliverable, FileRow, User, Version } from '../types'
+import type { AppEnv, Comment, Deliverable, FileRow, User, Version } from '../types'
 import { requireStudio, requireUser } from '../auth'
 import { canDeleteFile, canHelp, canSeeFile, canSeeTask, canView, canWork, isStudio } from '../access'
-import { getDeliverable, listTasks, loadBundle, logEvent, move, openDraft, roundOf, type Bundle } from '../data'
+import { addComment, clientHasCommented, getDeliverable, listTasks, loadBundle, logEvent, move, openDraft, roundOf, type Bundle } from '../data'
 import { newId, randomToken, sha256 } from '../crypto'
 import { Layout, Title } from '../layout'
 import { Icon } from '../icons'
-import { Chip, Due, HOLD_LABEL, Person, STAGE_LOOK, StageBar, StagePill, Thread, VersionBody } from '../ui'
+import { Chip, Due, HOLD_LABEL, Person, STAGE_LOOK, StageBar, StagePill, Thread, VersionBody, type Marking } from '../ui'
 import { notify } from '../notify'
+import { markLabels } from '../marks'
 import { previewKind } from '../storage'
 import { backTo, fmtSize, fmtTime, isHttpUrl, now, pick, str, today, TYPES, ymd } from '../util'
 import { isHeld } from '../finance/store'
@@ -80,6 +81,11 @@ deliverables.get('/:id', async (c) => {
     const y = b.versions.find((q) => q.id === id)
     return y ? `v${y.number}` : 'Before v1'
   }
+  const labels = markLabels(b.comments)
+  const markHref = (m: Comment) => `/d/${d.id}?v=${b.versions.find((q) => q.id === m.version_id)?.number}#${m.id}`
+  const marks: Marking | undefined = v && !d.cancelled_at ? {
+    action: `/d/${d.id}/comments`, versionId: v.id, comments: b.comments, labels, visibility: studio && v.published_at ? ['internal', 'client'] : ['internal'],
+  } : undefined
   const drafting = work && (d.stage === 'todo' || d.stage === 'in_progress')
   const draft = latest && !latest.submitted_at ? latest : null
 
@@ -124,7 +130,7 @@ deliverables.get('/:id', async (c) => {
                   {v.published_at && ` · sent to client ${fmtTime(v.published_at)} as round ${roundOf(b.versions, v.id)}`}
                 </p>
               )}
-              {v && (versionFiles.length > 0 || v.link_url || v.caption) ? <VersionBody v={v} files={versionFiles} href={fileUrl} /> : (
+              {v && (versionFiles.length > 0 || v.link_url || v.caption) ? <VersionBody v={v} files={versionFiles} href={fileUrl} marks={marks} /> : (
                 !drafting && <div class="empty"><p>Nothing uploaded yet.</p></div>
               )}
               {drafting && (!v || v.id === latest?.id) && <DraftEditor d={d} draft={draft} files={draft ? versionFiles : []} />}
@@ -135,7 +141,7 @@ deliverables.get('/:id', async (c) => {
             <section class="card">
               <div class="section-head"><h2>Internal notes</h2><Chip icon="lock">Team only</Chip></div>
               <div class="stack">
-                <Thread comments={b.comments.filter((m) => m.visibility === 'internal')} label={vLabel} empty="No notes yet. The client never sees this section." />
+                <div data-live="internal"><Thread comments={b.comments.filter((m) => m.visibility === 'internal')} label={vLabel} labels={labels} markHref={markHref} empty="No notes yet. The client never sees this section." /></div>
                 <CommentForm d={d} v={v} visibility="internal" label="Add an internal note" button="Add note" />
               </div>
             </section>
@@ -144,7 +150,7 @@ deliverables.get('/:id', async (c) => {
               <section class="card">
                 <div class="section-head"><h2>Client feedback</h2><Chip tone="yellow" icon="eye">Client can see this</Chip></div>
                 <div class="stack">
-                  <Thread comments={b.comments.filter((m) => m.visibility === 'client')} decisions={b.decisions} label={vLabel} internal={studio} empty="Nothing from the client yet." />
+                  <div data-live="client"><Thread comments={b.comments.filter((m) => m.visibility === 'client')} decisions={b.decisions} label={vLabel} labels={labels} markHref={markHref} internal={studio} empty="Nothing from the client yet." /></div>
                   {studio && b.versions.some((y) => y.published_at) && (
                     <details><summary>Write to the client</summary><div><CommentForm d={d} v={b.versions.find((y) => y.published_at)!} visibility="client" label="The client will see this and get an email" button="Send to client" /></div></details>
                   )}
@@ -623,7 +629,7 @@ export async function decide(
   const approve = f.decision === 'approved'
   if (!approve && f.decision !== 'changes') return { error: 'Choose approve or request changes.' }
   const note = str(f.note, 5000)
-  if (!approve && !note) return { error: 'Tell us what you would like changed.' }
+  if (!approve && !note && !(await clientHasCommented(c.env, vid))) return { error: 'Tell us what you would like changed.' }
   const ok = await move(c.env, {
     id: d.id, versionId: vid, from: ['client_review'], to: approve ? 'approved' : 'in_progress', actor: who.name, action: approve ? 'approved it' : 'asked for changes',
     decision: { decision: approve ? 'approved' : 'changes', source: who.source, by_user: who.userId, by_name: who.name, note },
@@ -642,8 +648,6 @@ deliverables.post('/:id/comments', async (c) => {
   if (!x) return c.notFound()
   const { d, user } = x
   const f = await c.req.parseBody()
-  const body = str(f.body, 5000)
-  if (!body) return go(c, d.id, { error: 'Write something first.' })
   const isClient = user.role === 'client'
   // Clients always write to the client thread. Only owner and team may write there from our side.
   const visibility = isClient ? 'client' : pick(f.visibility, ['internal', 'client'], 'internal')
@@ -651,11 +655,13 @@ deliverables.post('/:id/comments', async (c) => {
   const v = await c.env.DB.prepare(`SELECT id FROM versions WHERE id = ? AND deliverable_id = ? ${visibility === 'client' ? 'AND published_at IS NOT NULL' : ''}`)
     .bind(str(f.version_id) ?? '', d.id).first<{ id: string }>()
   if (visibility === 'client' && !v) return go(c, d.id, { error: 'There is nothing published to comment on yet.' })
-  await c.env.DB.prepare('INSERT INTO comments (id, deliverable_id, version_id, visibility, author_id, author_name, body) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(newId('m'), d.id, v?.id ?? null, visibility, user.id, user.name, body).run()
-  notify(c, d, isClient ? ['studio', 'assignee'] : visibility === 'client' ? ['client'] : ['studio', 'assignee'], {
-    subject: `New comment: ${d.title}`, line: `${user.name} commented on "${d.title}".`, quote: body, button: 'Read and reply',
-  })
+  const res = await addComment(c.env, d, v?.id ?? null, visibility, user, f)
+  if ('error' in res) return go(c, d.id, res)
+  if (!res.quiet) {
+    notify(c, d, isClient ? ['studio', 'assignee'] : visibility === 'client' ? ['client'] : ['studio', 'assignee'], {
+      subject: `New comment: ${d.title}`, line: `${user.name} commented on "${d.title}"${res.at}. Open it to see everything they marked.`, quote: res.body, button: 'Read and reply',
+    })
+  }
   return go(c, d.id, { done: 'comment' })
 })
 

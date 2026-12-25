@@ -53,6 +53,7 @@ Client > project (or retainer cycle) > deliverable > versions. A deliverable goe
 - A version is locked once submitted. Any change means a new version, which needs a fresh approval.
 - Every stage change goes through `move()` in `src/data.ts`. It only applies if the deliverable is still on the version the person was looking at, so a stale page can't approve the wrong thing.
 - Permission rules are all in `src/access.ts`. `clientBundle()` in `src/data.ts` removes everything internal before a client page is built.
+- Comments can point at a spot, a moment in a video or a drawing. `src/marks.ts` checks what is sent and numbers the pins (1, 2, 3 for the client, A, B, C for internal notes). `public/marks.js` runs the video timeline, pins and drawing. Positions are stored from 0 to 1000 across and down, so they fit any screen.
 - File storage is only touched in `src/storage.ts`, so files can move to another provider later.
 
 ## Finance (owner only)

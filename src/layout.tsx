@@ -115,6 +115,7 @@ export const Layout = (props: { title: string; children: Child; user?: User | nu
         <link rel="preload" href="/fonts/cal-sans-ui.woff2" as="font" type="font/woff2" crossorigin="" />
         <link rel="stylesheet" href="/app.css" />
         <script type="module" src="/app.js"></script>
+        <script type="module" src="/marks.js"></script>
       </head>
       <body class={team ? 'studio' : 'portal'}>
         <a class="skip" href="#main">Skip to content</a>

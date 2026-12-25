@@ -234,6 +234,61 @@ test('secure links: one version, one person, can be turned off, stop working whe
   assert.ok((await guest.post(`${one}/decide`, { decision: 'approved' })).error)
 })
 
+test('comments on a spot, a moment or a drawing', async () => {
+  const d = await make('Marked reel', { assignee_id: 'free' })
+  const at = `/d/${d}`
+  const img = (await P.free.upload(d, 'review', 'post.png', PNG)).id
+  const vid = (await P.free.upload(d, 'review', 'reel.mp4', Buffer.from('not really a video'))).id
+  const v = current(d)
+  await P.free.post(`${at}/submit`, { version_id: v, action: 'submit' })
+  assert.equal((await P.rev.post(`${at}/comments`, { version_id: v, body: 'QUIETPIN', file_id: img, x: '10', y: '20' })).done, 'comment')
+  await P.team.post(`${at}/send`, { version_id: v })
+  const row = (body) => sql(`SELECT file_id, at_ms, x, y, drawing, visibility FROM comments WHERE body='${body}' AND deliverable_id='${d}'`)[0]
+
+  assert.equal((await P.a.post(`${at}/comments`, { version_id: v, body: 'Bigger logo', file_id: img, x: '400', y: '250', at_ms: '9000' })).done, 'comment')
+  assert.deepEqual(row('Bigger logo'), { file_id: img, at_ms: null, x: 400, y: 250, drawing: null, visibility: 'client' }, 'pictures have no time')
+  await P.a.post(`${at}/comments`, { version_id: v, body: 'Cut here', file_id: vid, at_ms: '7400' })
+  assert.equal(row('Cut here').at_ms, 7400)
+  assert.equal((await P.a.post(`${at}/comments`, { version_id: v, body: '', file_id: vid, at_ms: '1000', drawing: '[[1,2,3,4],[5,6,5,6]]' })).done, 'comment', 'a drawing needs no words')
+  assert.equal(row('').drawing, '[[1,2,3,4],[5,6,5,6]]')
+
+  for (const [body, drawing] of [['bad1', '[["<script>",2,3,4]]'], ['bad2', '{"a":1}'], ['bad3', '[[1,2,3]]'], ['bad4', '[[1,2,3,5000]]']]) {
+    await P.a.post(`${at}/comments`, { version_id: v, body, file_id: img, drawing, x: '5000', y: '1' })
+    assert.deepEqual([row(body).drawing, row(body).x], [null, null], body)
+  }
+  const work = (await P.free.upload(d, 'working', 'source.png', PNG)).id
+  const other = sql("SELECT id FROM files WHERE name='sunset-v2.png'")[0].id
+  for (const f of [work, other, 'nope']) assert.ok((await P.a.post(`${at}/comments`, { version_id: v, body: 'x', file_id: f })).error, 'only files of this version')
+
+  const seen = await P.a.page(at)
+  assert.ok(seen.includes('Bigger logo') && seen.includes('At 0:07') && !seen.includes('QUIETPIN'))
+  const ours = await P.team.page(at)
+  assert.ok(ours.includes('QUIETPIN') && ours.includes('Bigger logo') && ours.includes('Client sees it'))
+  assert.ok(!(await P.rev.page(at)).includes('Client sees it'), 'reviewers only write internally')
+
+  // The marks say what to change, so no extra note is needed
+  assert.equal((await P.a.post(`${at}/decide`, { version_id: v, decision: 'changes', note: '' })).done, 'changes')
+  const mails = log.split('[email:log] ').filter((m) => m.startsWith('to=team@') && m.includes('New comment: Marked reel') && m.includes('Aisha'))
+  assert.equal(mails.length, 1, 'many marks in a row send one email')
+})
+
+test('people with a secure link can mark up the work too', async () => {
+  const d = await make('Link markup')
+  const f = (await P.team.upload(d, 'review', 'flyer.png', PNG)).id
+  const v = current(d)
+  await P.team.post(`/d/${d}/submit`, { version_id: v, action: 'submit' })
+  await P.rev.post(`/d/${d}/comments`, { version_id: v, body: 'HUSHPIN', file_id: f, x: '1', y: '1' })
+  await P.team.post(`/d/${d}/send`, { version_id: v })
+  const link = (await P.team.post(`/d/${d}/link`, { kind: 'review', recipient: 'Hassan', days: '7' })).text.match(/\/r\/[\w-]+/)[0]
+  const guest = new Person()
+  assert.equal((await guest.post(`${link}/comments`, { body: 'Move this', file_id: f, x: '500', y: '500', visibility: 'internal' })).done, 'comment')
+  assert.deepEqual(sql("SELECT author_name, author_id, visibility, x FROM comments WHERE body='Move this'"), [{ author_name: 'Hassan', author_id: null, visibility: 'client', x: 500 }])
+  const page = await guest.page(link)
+  assert.ok(page.includes('Move this') && !page.includes('HUSHPIN'))
+  await P.team.post(`/d/${d}/new-version`)
+  assert.equal((await guest.post(`${link}/comments`, { body: 'late' })).status, 404, 'replaced links stop taking comments')
+})
+
 test('large files arrive in parts and come back intact, with seeking', async () => {
   const d = await make('Big reel')
   const big = Buffer.alloc(23 * 1024 * 1024, 7); big[15_000_000] = 9
@@ -429,6 +484,6 @@ test('emails go to the right people and never carry internal text to clients', (
   assert.ok(client.some((m) => m.includes('Delivered: Sunset menu')))
   assert.ok(mails.some((m) => m.startsWith('to=team@example.com') && m.includes('Changes requested: Sunset menu')))
   assert.ok(mails.some((m) => m.startsWith('to=free2@example.com') && m.includes('New task: TASKCOPY')))
-  assert.ok(!client.some((m) => /INTERNALNOTE|HUSH|EVIDENCETEXT|EXEMPTREASON|internal review|TASK/.test(m)))
+  assert.ok(!client.some((m) => /INTERNALNOTE|QUIETPIN|HUSH|EVIDENCETEXT|EXEMPTREASON|internal review|TASK/.test(m)))
   assert.ok(!mails.some((m) => m.startsWith('to=b@')), 'the other client hears nothing')
 })

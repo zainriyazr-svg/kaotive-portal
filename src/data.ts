@@ -1,6 +1,7 @@
 import type { Comment, Decision, Deliverable, Env, FileRow, Stage, Task, Version } from './types'
 import { newId } from './crypto'
-import { now } from './util'
+import { fmtAt, readMark } from './marks'
+import { now, str } from './util'
 
 const D_SELECT = `SELECT d.*, p.name AS project_name, p.client_id, c.name AS client_name, c.phone AS client_phone,
     c.review_required, u.name AS assignee_name,
@@ -55,7 +56,8 @@ export async function loadBundle(env: Env, id: string): Promise<Bundle> {
   const [v, f, c, x] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM versions WHERE deliverable_id = ? ORDER BY number DESC').bind(id),
     env.DB.prepare("SELECT * FROM files WHERE deliverable_id = ? AND status = 'ready' ORDER BY created_at, name").bind(id),
-    env.DB.prepare('SELECT * FROM comments WHERE deliverable_id = ? ORDER BY created_at').bind(id),
+    env.DB.prepare(`SELECT m.*, (m.visibility = 'client' AND (m.author_id IS NULL OR u.role = 'client')) AS by_client
+      FROM comments m LEFT JOIN users u ON u.id = m.author_id WHERE m.deliverable_id = ? ORDER BY m.created_at, m.rowid`).bind(id),
     env.DB.prepare('SELECT * FROM decisions WHERE deliverable_id = ? ORDER BY created_at').bind(id),
   ])
   return {
@@ -83,6 +85,28 @@ export function roundOf(versions: Version[], id: string): number {
   const seen = versions.filter((v) => v.published_at).sort((a, b) => a.number - b.number)
   return seen.findIndex((v) => v.id === id) + 1
 }
+
+/** Saves a comment, with its mark if it has one. Returns an error to show, or null. Shared with secure links. */
+export async function addComment(
+  env: Env, d: Deliverable, versionId: string | null, visibility: 'internal' | 'client', by: { id: string | null; name: string }, f: Record<string, unknown>,
+): Promise<{ error: string } | { body: string; at: string; quiet: boolean }> {
+  const body = str(f.body, 5000)
+  const mark = await readMark(env, f, versionId)
+  if (!mark) return { error: 'That file has changed. Reload the page and try again.' }
+  if (!body && !mark.drawing) return { error: 'Write something first.' }
+  // Someone marking up a design leaves many comments in a row. Only the first one sends an email.
+  const recent = await env.DB.prepare('SELECT 1 FROM comments WHERE deliverable_id = ? AND visibility = ? AND author_id IS ? AND author_name = ? AND created_at > ? LIMIT 1')
+    .bind(d.id, visibility, by.id, by.name, now() - 600).first()
+  await env.DB.prepare(
+    'INSERT INTO comments (id, deliverable_id, version_id, visibility, author_id, author_name, body, file_id, at_ms, x, y, drawing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).bind(newId('m'), d.id, versionId, visibility, by.id, by.name, body ?? '', mark.file_id, mark.at_ms, mark.x, mark.y, mark.drawing).run()
+  return { body: body ?? '', at: mark.at_ms === null ? '' : ` at ${fmtAt(mark.at_ms)}`, quiet: !!recent }
+}
+
+/** Has the client already said what to change, in comments on this version? Then a request for changes needs no extra note. */
+export const clientHasCommented = (env: Env, versionId: string) =>
+  env.DB.prepare(`SELECT 1 FROM comments m LEFT JOIN users u ON u.id = m.author_id
+    WHERE m.version_id = ? AND m.visibility = 'client' AND (m.author_id IS NULL OR u.role = 'client') LIMIT 1`).bind(versionId).first().then((r) => !!r)
 
 export const logEvent = (env: Env, deliverableId: string, actor: string, action: string) =>
   env.DB.prepare('INSERT INTO events (id, deliverable_id, actor, action) VALUES (?, ?, ?, ?)').bind(newId('e'), deliverableId, actor, action)
