@@ -459,6 +459,78 @@ test('new task form: client work or a studio task, with files', async () => {
   assert.equal(await P.team.status(`/files/${f.id}`), 404)
 })
 
+test('projects: complete when everything is delivered, open again when there is more', async () => {
+  const p = (await P.team.post('/p', { client_id: 'ca', name: 'BRANDJOB', kind: 'project' })).path.split('/')[2]
+  const status = (id = p) => sql(`SELECT status FROM projects WHERE id='${id}'`)[0].status
+  const deliver = async (d) => {
+    await P.team.post(`/d/${d}/submit`, { caption: 'x', action: 'submit' })
+    const v = { version_id: current(d) }
+    await P.team.post(`/d/${d}/exempt`, { ...v, note: 'EXEMPTREASON' })
+    await P.team.upload(d, 'final', 'final.png', PNG)
+    assert.equal((await P.team.post(`/d/${d}/deliver`, v)).done, 'delivered')
+  }
+  const one = await make('LOGOWORK', { project_id: p }), two = await make('CARDWORK', { project_id: p })
+  await deliver(one)
+  assert.equal(status(), 'active')
+  assert.ok((await P.team.page('/p')).includes('1 of 2 tasks delivered'))
+  assert.ok((await P.team.post(`/p/${p}/complete`)).error, 'not while work is open')
+  await deliver(two)
+  assert.equal(status(), 'completed')
+  assert.ok(!(await P.team.page('/p')).includes('BRANDJOB') && (await P.team.page('/p?show=completed')).includes('BRANDJOB'))
+  assert.ok(!(await P.team.page('/d/new')).includes('BRANDJOB') && (await P.team.page(`/d/new?project=${p}`)).includes('BRANDJOB'))
+
+  // More work opens it, dropping that work completes it again, and so does a new version of something delivered
+  const three = await make('EXTRAWORK', { project_id: p })
+  assert.equal(status(), 'active')
+  await P.team.post(`/d/${three}/cancel`, { reason: 'Not needed' })
+  assert.equal(status(), 'completed')
+  await P.team.post(`/d/${one}/new-version`, { version_id: current(one) })
+  assert.equal(status(), 'active')
+
+  // A retainer month waits for someone to say it is finished
+  const r = (await P.team.post('/p', { client_id: 'ca', name: 'MONTHJOB', kind: 'retainer' })).path.split('/')[2]
+  await deliver(await make('MONTHWORK', { project_id: r }))
+  assert.equal(status(r), 'active')
+  assert.ok((await P.team.page(`/p/${r}`)).includes('Is this month finished?'))
+  await P.team.post(`/p/${r}/complete`)
+  assert.equal(status(r), 'completed')
+
+  assert.equal(await P.rev.status('/p'), 200)
+  for (const who of ['free2', 'a', 'b']) for (const at of ['/p', `/p/${p}`, '/p/new']) assert.equal(await P[who].status(at), 404, `${who} ${at}`)
+  for (const who of ['rev', 'free2', 'a']) for (const at of ['/p', `/p/${p}`, `/p/${p}/complete`]) assert.equal((await P[who].post(at, { client_id: 'ca', name: 'x' })).status, 404, `${who} ${at}`)
+})
+
+test('tasks can stand alone, or move into a project of the same client', async () => {
+  const d = await make('ONEOFF', { project_id: 'client:ca' }), e = await make('ONEOFF2', { project_id: 'client:ca' })
+  assert.equal((await P.team.post('/d', { title: 'x', project_id: 'client:nope' })).status, 404)
+  const holders = sql("SELECT id, client_id FROM projects WHERE single = 1")
+  assert.equal(holders.length, 1, 'one holder per client')
+  assert.ok(!(await P.team.page('/p')).includes('Individual tasks'))
+  assert.ok((await P.team.page('/clients/ca')).includes('Individual tasks'))
+  assert.ok((await P.team.page(`/p/${holders[0].id}`)).includes('ONEOFF'))
+  assert.ok((await P.a.page('/')).includes('ONEOFF') && !(await P.a.page('/')).includes('Individual tasks'))
+  assert.equal(await P.b.status(`/d/${d}`), 404)
+
+  const p = sql("SELECT id FROM projects WHERE name='BRANDJOB'")[0].id
+  const other = (await P.team.post('/p', { client_id: 'cb', name: 'RIVALJOB' })).path.split('/')[2]
+  const at = () => sql(`SELECT project_id FROM deliverables WHERE id='${d}'`)[0].project_id
+  const form = { title: 'ONEOFF', type: 'static' }
+  assert.equal((await P.team.post(`/d/${d}/details`, { ...form, project_id: other })).status, 404, 'never to another client')
+  assert.equal((await P.team.post(`/d/${d}/details`, { ...form, project_id: p })).done, 'saved')
+  assert.equal(at(), p)
+  await P.team.post(`/d/${d}/details`, form)
+  assert.equal(at(), p, 'saving other details leaves it where it is')
+
+  // Held files stay held: the task can't be moved out from under the hold
+  sql(`UPDATE projects SET release_hold = 1 WHERE id='${p}'`)
+  assert.ok((await P.team.post(`/d/${d}/details`, { ...form, project_id: 'client:ca' })).error)
+  assert.equal(at(), p)
+  sql(`UPDATE projects SET release_hold = 0 WHERE id='${p}'`)
+  await P.team.post(`/d/${d}/details`, { ...form, project_id: 'client:ca' })
+  assert.equal(at(), holders[0].id)
+  for (const x of [d, e]) await P.team.post(`/d/${x}/cancel`, { reason: 'Stopped' })
+})
+
 test('cancelled work and removed people lose access', async () => {
   const d = await make('Dropped', { assignee_id: 'free' })
   assert.equal(await P.a.status(`/d/${d}`), 200)

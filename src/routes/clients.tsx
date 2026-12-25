@@ -169,12 +169,13 @@ clients.get('/:id', async (c) => {
     c.env.DB.prepare('SELECT * FROM social_accounts WHERE client_id = ? ORDER BY created_at').bind(id),
     c.env.DB.prepare('SELECT answers, status, submitted_at FROM onboarding WHERE client_id = ?').bind(id),
     c.env.DB.prepare(
-      `SELECT p.id, p.name, p.kind, p.status,
+      `SELECT p.id, p.name, p.kind, p.status, p.single,
          (SELECT COUNT(*) FROM deliverables d WHERE d.project_id = p.id AND d.cancelled_at IS NULL AND d.stage != 'delivered') AS open
-       FROM projects p WHERE p.client_id = ? ORDER BY p.status, p.created_at DESC`,
+       FROM projects p WHERE p.client_id = ? AND (p.single = 0 OR EXISTS (SELECT 1 FROM deliverables d WHERE d.project_id = p.id))
+       ORDER BY p.single, p.status, p.created_at DESC`,
     ).bind(id),
   ])
-  const projects = pro.results as { id: string; name: string; kind: string; status: string; open: number }[]
+  const projects = pro.results as { id: string; name: string; kind: string; status: string; single: number; open: number }[]
   const reviewers = rev.results as { id: string; name: string; email: string; last_login: number | null }[]
   const socials = soc.results as { id: string; platform: string; handle: string | null; url: string | null; access: string; notes: string | null }[]
   const o = (onb.results[0] as { answers: string; status: string; submitted_at: number | null } | undefined) ?? { answers: '{}', status: 'not_started', submitted_at: null }
@@ -200,14 +201,14 @@ clients.get('/:id', async (c) => {
         <div class="split">
           <div class="stack wide">
             <section>
-              <div class="section-head"><h2>Projects</h2></div>
+              <div class="section-head"><h2>Projects and tasks</h2><a class="btn ghost small" href={`/d/new?project=client:${id}`}><Icon name="plus" size={16} />One-off task</a></div>
               {projects.length > 0 && (
                 <ul class="list">
                   {projects.map((p) => (
                     <li>
                       <div class="wk simple">
-                        <div class="lead"><span class="tile"><Icon name="folder" size={20} /></span></div>
-                        <div class="main"><a class="title" href={`/p/${p.id}`}>{p.name}</a><div class="small muted">{p.kind === 'retainer' ? 'Retainer cycle' : 'Project'}</div></div>
+                        <div class="lead"><span class="tile"><Icon name={p.single ? 'task' : 'folder'} size={20} /></span></div>
+                        <div class="main"><a class="title" href={`/p/${p.id}`}>{p.name}</a><div class="small muted">{p.single ? 'Not part of a project' : p.kind === 'retainer' ? 'Retainer month' : 'Project'}</div></div>
                         <div class="end">{p.status === 'active' ? <span class="small soft nums">{p.open} open</span> : <Chip tone="green" icon="approved">Completed</Chip>}</div>
                       </div>
                     </li>
@@ -220,7 +221,7 @@ clients.get('/:id', async (c) => {
                 <input type="hidden" name="client_id" value={id} />
                 <div><label for="pname">Name</label><input id="pname" name="name" required maxlength={120} placeholder="January retainer" /></div>
                 <div class="grid2">
-                  <div><label for="kind">Type</label><select id="kind" name="kind"><option value="project">Project</option><option value="retainer">Retainer cycle</option></select></div>
+                  <div><label for="kind">Type</label><select id="kind" name="kind"><option value="project">Project</option><option value="retainer">Retainer month</option></select></div>
                   <div><label for="pdue">Due date</label><input id="pdue" name="due_on" type="date" /></div>
                 </div>
                 <button class="btn" type="submit">Add project</button>

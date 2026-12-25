@@ -48,9 +48,15 @@ Every task row and card starts with `Edge`, a 4px bar in the colour from `edgeTo
 
 People, clients and work types stay neutral. The dashboard tiles only light up when there is something in them.
 
+## Projects
+
+A project holds the tasks that finish something together (`src/routes/projects.tsx`). Database triggers in migration 0030 keep its status right: it completes when every task in it is delivered, and opens again when a task is added, restored or gets a new version. Retainer months only complete when someone says so, because more work can still come.
+
+A task can also stand alone. In the database it still needs a project, so each client gets one hidden holder (`projects.single = 1`, named "Individual tasks") the first time. `project_name` is empty for those tasks, so screens show only the client.
+
 ## How work moves
 
-Client > project (or retainer cycle) > deliverable > versions. A deliverable goes To do, In progress, Internal review, Client review, Approved, Delivered.
+Client > project (or retainer month) > deliverable > versions. A deliverable goes To do, In progress, Internal review, Client review, Approved, Delivered.
 
 - A version is locked once submitted. Any change means a new version, which needs a fresh approval.
 - Every stage change goes through `move()` in `src/data.ts`. It only applies if the deliverable is still on the version the person was looking at, so a stale page can't approve the wrong thing.

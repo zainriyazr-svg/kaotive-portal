@@ -9,6 +9,7 @@ export type Brand = 'studio' | 'portal'
 type NavItem = { href: string; label: string; icon: IconName; show: (u: User) => boolean }
 const STUDIO_NAV: NavItem[] = [
   { href: '/', label: 'Tasks', icon: 'task', show: () => true },
+  { href: '/p', label: 'Projects', icon: 'folder', show: (u) => u.role !== 'freelancer' },
   { href: '/clients', label: 'Clients', icon: 'clients', show: isStudio },
   { href: '/finance', label: 'Finance', icon: 'finance', show: (u) => u.role === 'owner' },
   { href: '/team', label: 'Team', icon: 'team', show: (u) => u.role === 'owner' },
@@ -50,7 +51,9 @@ const StudioFrame = (props: { u: User; at?: string; children: Child }) => {
   const nav = STUDIO_NAV.filter((n) => n.show(u))
   const studio = isStudio(u)
   const owner = u.role === 'owner' // expenses include salaries, so nobody else gets a hint of them
-  const half = Math.ceil(nav.length / 2)
+  // The team page is rarely needed, so on a phone it sits in the account menu and the tabs stay easy to hit.
+  const tabs = nav.filter((n) => n.href !== '/team')
+  const half = Math.ceil(tabs.length / 2)
   return (
     <>
       <header class="side">
@@ -67,13 +70,13 @@ const StudioFrame = (props: { u: User; at?: string; children: Child }) => {
         <button class="me-btn" type="button" data-open="me" aria-label="Your account"><Avatar name={u.name} /></button>
       </header>
       {props.children}
-      {nav.length > 1 && (
+      {tabs.length > 1 && (
         <nav class="tabs" aria-label="Main">
-          <Links items={nav.slice(0, half)} at={at} />
+          <Links items={tabs.slice(0, half)} at={at} />
           {owner
             ? <button class="tab-new" type="button" data-open="new" aria-label="New"><Icon name="plus" size={24} /></button>
             : studio && <a class="tab-new" href="/d/new" aria-label="New task"><Icon name="plus" size={24} /></a>}
-          <Links items={nav.slice(half)} at={at} />
+          <Links items={tabs.slice(half)} at={at} />
         </nav>
       )}
       {owner && (
@@ -81,6 +84,7 @@ const StudioFrame = (props: { u: User; at?: string; children: Child }) => {
           <div class="row between"><h2 id="new-h">Add something new</h2><button class="icon-btn" type="button" data-close aria-label="Close"><Icon name="plus" /></button></div>
           <ul class="choices">
             <li><a href="/d/new"><span class="tile"><Icon name="task" size={20} /></span><span><strong>New task</strong><span class="small muted">Work for a client or the studio</span></span></a></li>
+            <li><a href="/p/new"><span class="tile"><Icon name="folder" size={20} /></span><span><strong>New project</strong><span class="small muted">Several tasks that finish something together</span></span></a></li>
             <li><a href="/finance/expenses/new"><span class="tile"><Icon name="receipt" size={20} /></span><span><strong>Add expense</strong><span class="small muted">Something you bought, a salary or a bill</span></span></a></li>
           </ul>
         </dialog>
@@ -88,6 +92,7 @@ const StudioFrame = (props: { u: User; at?: string; children: Child }) => {
       <dialog id="me" class="sheet" aria-labelledby="me-h">
         <div class="row between"><div class="row"><Avatar name={u.name} big /><div><h2 id="me-h">{u.name}</h2><span class="small muted">{ROLE_LABEL[u.role]}</span></div></div><button class="icon-btn" type="button" data-close aria-label="Close"><Icon name="plus" /></button></div>
         <div class="stack tight">
+          {owner && <a class="btn ghost block" href="/team"><Icon name="team" />Team</a>}
           <LogOut />
         </div>
       </dialog>

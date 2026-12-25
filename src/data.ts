@@ -3,7 +3,7 @@ import { newId } from './crypto'
 import { fmtAt, readMark } from './marks'
 import { now, str } from './util'
 
-const D_SELECT = `SELECT d.*, p.name AS project_name, p.client_id, c.name AS client_name, c.phone AS client_phone,
+const D_SELECT = `SELECT d.*, IIF(p.single, NULL, p.name) AS project_name, p.client_id, c.name AS client_name, c.phone AS client_phone,
     c.review_required, u.name AS assignee_name,
     (SELECT v.published_at FROM versions v WHERE v.id = d.current_version_id) AS sent_at,
     (SELECT COUNT(*) FROM tasks t WHERE t.deliverable_id = d.id) AS tasks_total,

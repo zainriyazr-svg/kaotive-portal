@@ -12,6 +12,7 @@ import { markLabels } from '../marks'
 import { previewKind } from '../storage'
 import { backTo, fmtSize, fmtTime, isHttpUrl, now, pick, str, today, TYPES, ymd } from '../util'
 import { isHeld } from '../finance/store'
+import { alone, readProject } from './projects'
 import { assigneeOptions, DetailFields, readDetails } from './work'
 import { TaskSection } from './tasks'
 import { clientDeliverablePage } from './client'
@@ -66,7 +67,7 @@ deliverables.get('/:id', async (c) => {
   const seen = (f: FileRow) => canSeeFile(user, d, f, b.versions.find((y) => y.id === f.version_id) ?? null)
   const working = b.files.filter((f) => f.category === 'working' && seen(f))
   const finals = b.files.filter((f) => f.category === 'final' && seen(f))
-  const [held, people, events, links, tasks] = await Promise.all([
+  const [held, people, events, links, tasks, siblings] = await Promise.all([
     studio ? isHeld(c.env, d.project_id) : false,
     studio ? assigneeOptions(c.env) : [],
     c.env.DB.prepare('SELECT actor, action, created_at FROM events WHERE deliverable_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 40').bind(d.id)
@@ -76,6 +77,10 @@ deliverables.get('/:id', async (c) => {
           .bind(d.id, now()).all<{ id: string; kind: string; recipient: string; expires_at: number }>().then((r) => r.results)
       : [],
     listTasks(c.env, 't.deliverable_id = ?', [d.id]).then((r) => r.filter((t) => canSeeTask(user, t))),
+    studio
+      ? c.env.DB.prepare("SELECT id, name FROM projects WHERE client_id = ? AND single = 0 AND (status = 'active' OR id = ?) ORDER BY name").bind(d.client_id, d.project_id)
+          .all<{ id: string; name: string }>().then((r) => r.results)
+      : [],
   ])
   const vLabel = (id: string | null) => {
     const y = b.versions.find((q) => q.id === id)
@@ -95,7 +100,7 @@ deliverables.get('/:id', async (c) => {
         <div class="head">
           <div class="crumbs">
             {studio ? <a href={`/clients/${d.client_id}`}>{d.client_name}</a> : <a href="/">Tasks</a>}
-            {user.role !== 'freelancer' && <a href={`/p/${d.project_id}`}>{d.project_name}</a>}
+            {user.role !== 'freelancer' && d.project_name && <a href={`/p/${d.project_id}`}>{d.project_name}</a>}
           </div>
           <div class="head-row"><Title>{d.title}</Title></div>
           <div class="row facts-row">
@@ -178,6 +183,15 @@ deliverables.get('/:id', async (c) => {
                   <summary>Edit details</summary>
                   <form method="post" action={`/d/${d.id}/details`} class="fields">
                     <DetailFields d={d} people={people} />
+                    {!held && siblings.length > 0 && (
+                      <div>
+                        <label for="project_id">Project</label>
+                        <select id="project_id" name="project_id">
+                          <option value={alone(d.client_id)}>None, just this task</option>
+                          {siblings.map((p) => <option value={p.id} selected={p.id === d.project_id}>{p.name}</option>)}
+                        </select>
+                      </div>
+                    )}
                     <button class="btn block" type="submit">Save details</button>
                   </form>
                 </details>
@@ -443,12 +457,18 @@ deliverables.post('/:id/details', requireStudio, async (c) => {
   const x = await load(c)
   if (!x) return c.notFound()
   const { d, user } = x
-  const v = await readDetails(c.env, await c.req.parseBody())
+  const f = await c.req.parseBody()
+  const v = await readDetails(c.env, f)
   if (!v.title) return go(c, d.id, { error: 'Give it a title.' })
+  // Freelancers read the activity list, so the project isn't named there. Moving is within the same client. While final files are held it waits, or moving would be a way around the hold.
+  const to = f.project_id === undefined ? null : await readProject(c.env, f.project_id)
+  const moved = !!to && to.id !== d.project_id
+  if (moved && to.client_id !== d.client_id) return c.notFound()
+  if (moved && (await isHeld(c.env, d.project_id))) return go(c, d.id, { error: 'Release pending. This task can\'t change project yet.' })
   await c.env.DB.batch([
-    c.env.DB.prepare('UPDATE deliverables SET title = ?, type = ?, brief = ?, due_on = ?, assignee_id = ?, external_name = ?, updated_at = unixepoch() WHERE id = ?')
-      .bind(v.title, v.type, v.brief, v.due_on, v.assignee_id, v.external_name, d.id),
-    logEvent(c.env, d.id, user.name, 'edited the details'),
+    c.env.DB.prepare('UPDATE deliverables SET project_id = ?, title = ?, type = ?, brief = ?, due_on = ?, assignee_id = ?, external_name = ?, updated_at = unixepoch() WHERE id = ?')
+      .bind(moved ? to.id : d.project_id, v.title, v.type, v.brief, v.due_on, v.assignee_id, v.external_name, d.id),
+    logEvent(c.env, d.id, user.name, moved ? 'moved this to another project' : 'edited the details'),
   ])
   if (v.assignee_id && v.assignee_id !== d.assignee_id) {
     notify(c, { ...d, assignee_id: v.assignee_id }, ['assignee'], { subject: `New work: ${v.title}`, line: `${user.name} assigned you "${v.title}" for ${d.client_name}.` })

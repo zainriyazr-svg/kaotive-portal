@@ -27,9 +27,10 @@ type Item = {
 const join = (...parts: (string | null | false)[]) => parts.filter(Boolean).join(' · ')
 const keyOf = (x: { assignee_id: string | null; external_name: string | null }) => x.assignee_id ?? (x.external_name ? `x:${x.external_name}` : null)
 
-const fromDeliverable = (d: Deliverable, cover?: string): Item => ({
+/** Freelancers aren't told which project their work belongs to. */
+const fromDeliverable = (d: Deliverable, user: User, cover?: string): Item => ({
   href: `/d/${d.id}`, title: d.title, who: d.assignee_name ?? d.external_name, key: keyOf(d), client: d.client_name, due_on: d.due_on, stage: d.stage, hold: d.hold, cover, d,
-  sub: join(d.client_name, TYPES[d.type] ?? 'Other'),
+  sub: join(d.client_name, user.role === 'freelancer' ? TYPES[d.type] ?? 'Other' : d.project_name),
 })
 const fromTask = (t: Task): Item => ({
   href: `/t/${t.id}`, title: t.title, who: t.assignee_name ?? t.external_name, key: keyOf(t), client: t.client_name, due_on: t.due_on, stage: 'todo', hold: t.hold, t,
@@ -228,7 +229,7 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
     q.ticked ? getTask(env, q.ticked) : null,
     covers(env, freelancer ? user.id : undefined),
   ])
-  const all = [...ds.map((d) => fromDeliverable(d, art.get(d.id))), ...ts.map(fromTask)].sort(byDue)
+  const all = [...ds.map((d) => fromDeliverable(d, user, art.get(d.id))), ...ts.map(fromTask)].sort(byDue)
   const mine = all.filter((i) => i.key === user.id)
 
   // Filters only make sense on the full list, so asking for one opens it. Reviewers have no work of their own.
