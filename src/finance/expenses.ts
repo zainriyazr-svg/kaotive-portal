@@ -6,20 +6,22 @@ import { nextMonth, type Currency } from './money'
 import type { SlipFile } from './store'
 
 export const CATEGORIES = ['Salary', 'Freelancer', 'Software', 'Equipment', 'Ads', 'Travel', 'Office', 'Bank fees', 'Tax', 'Other'] as const
-export type Category = (typeof CATEGORIES)[number]
+/** Money in that isn't a client paying an invoice. Those are recorded on the invoice, so nothing counts twice. */
+export const INCOME = ['Small job', 'Commission', 'Refund', 'Own money added', 'Other income'] as const
+export type Flow = 'out' | 'in'
 export const PAID_WITH = ['BML transfer', 'Card', 'Cash', 'Other'] as const
 
 /** `paid` is 0 while it still waits to be paid. Then `spent_on` is the day it's due. */
 export type Expense = {
-  id: string; category: Category; title: string; payee: string | null; amount: number; currency: Currency; spent_on: string; method: string
+  id: string; flow: Flow; category: string; title: string; payee: string | null; amount: number; currency: Currency; spent_on: string; method: string
   note: string | null; project_id: string | null; repeat_id: string | null; paid: number
   receipt_key: string | null; receipt_mime: string | null; receipt_size: number | null; created_at: number
   project_name: string | null; client_name: string | null
 }
-export type ExpenseInput = Pick<Expense, 'category' | 'title' | 'payee' | 'amount' | 'currency' | 'spent_on' | 'method' | 'note' | 'project_id'>
-export type Repeat = Omit<ExpenseInput, 'spent_on' | 'note'> & { id: string; next_on: string; day: number; auto: number; active: number }
+export type ExpenseInput = Pick<Expense, 'flow' | 'category' | 'title' | 'payee' | 'amount' | 'currency' | 'spent_on' | 'method' | 'note' | 'project_id'>
+export type Repeat = Omit<ExpenseInput, 'flow' | 'spent_on' | 'note'> & { id: string; next_on: string; day: number; auto: number; active: number }
 
-const EXPENSE = `SELECT e.*, p.name AS project_name, c.name AS client_name FROM fin_expenses e
+const EXPENSE = `SELECT e.*, p.name AS project_name, c.name AS client_name FROM fin_entries e
   LEFT JOIN projects p ON p.id = e.project_id LEFT JOIN clients c ON c.id = p.client_id`
 export const getExpense = (env: Env, id: string) => env.DB.prepare(`${EXPENSE} WHERE e.id = ?`).bind(id).first<Expense>()
 export const listExpenses = (env: Env, where: string, binds: unknown[] = []) =>
@@ -30,19 +32,22 @@ export const listRepeats = (env: Env) =>
   env.DB.prepare('SELECT * FROM fin_repeats ORDER BY active DESC, next_on, title').all<Repeat>().then((r) => r.results)
 
 type Sums = { currency: string; n: number }[]
-/** What came in from clients and what went out in one month, YYYY-MM. Refunds count against what came in. */
+/** What came in and what went out in one month, YYYY-MM. `received` is invoice payments less refunds, plus other income. */
 export async function monthMoney(env: Env, month: string): Promise<{ received: Sums; spent: Sums; left: Sums }> {
   const [a, b] = await env.DB.batch<{ currency: string; n: number }>([
     env.DB.prepare(
-      `SELECT d.currency, SUM(CASE p.kind WHEN 'payment' THEN p.amount ELSE -p.amount END) AS n FROM fin_payments p JOIN fin_docs d ON d.id = p.invoice_id
-       WHERE p.void_at IS NULL AND substr(p.paid_on, 1, 7) = ? GROUP BY d.currency`,
+      `SELECT currency, SUM(n) AS n FROM (
+         SELECT d.currency, CASE p.kind WHEN 'payment' THEN p.amount ELSE -p.amount END AS n FROM fin_payments p JOIN fin_docs d ON d.id = p.invoice_id
+           WHERE p.void_at IS NULL AND substr(p.paid_on, 1, 7) = ?1
+         UNION ALL SELECT currency, amount FROM fin_entries WHERE flow = 'in' AND substr(spent_on, 1, 7) = ?1
+       ) GROUP BY currency`,
     ).bind(month),
-    env.DB.prepare('SELECT currency, SUM(amount) AS n FROM fin_expenses WHERE paid = 1 AND substr(spent_on, 1, 7) = ? GROUP BY currency').bind(month),
+    env.DB.prepare("SELECT currency, SUM(amount) AS n FROM fin_entries WHERE flow = 'out' AND paid = 1 AND substr(spent_on, 1, 7) = ? GROUP BY currency").bind(month),
   ])
   return { received: a.results, spent: b.results, left: [...a.results, ...b.results.map((x) => ({ ...x, n: -x.n }))] }
 }
 
-const COLS = ['category', 'title', 'payee', 'amount', 'currency', 'spent_on', 'method', 'note', 'project_id'] as const
+const COLS = ['flow', 'category', 'title', 'payee', 'amount', 'currency', 'spent_on', 'method', 'note', 'project_id'] as const
 const vals = (x: ExpenseInput) => COLS.map((k) => x[k])
 
 /** `id` comes with the form, so pressing Save twice still adds it once. A date still to come means it isn't paid yet. */
@@ -55,13 +60,13 @@ export async function addExpense(env: Env, id: string, x: ExpenseInput, repeat: 
     ...(rid ? [env.DB.prepare(
       `INSERT OR IGNORE INTO fin_repeats (id, category, title, payee, amount, currency, method, project_id, next_on, day, auto) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(rid, x.category, x.title, x.payee, x.amount, x.currency, x.method, x.project_id, next, day, repeat === 'auto' ? 1 : 0)] : []),
-    env.DB.prepare(`INSERT OR IGNORE INTO fin_expenses (id, ${COLS.join(', ')}, repeat_id, paid) VALUES (?, ${COLS.map(() => '?').join(', ')}, ?, ?)`)
+    env.DB.prepare(`INSERT OR IGNORE INTO fin_entries (id, ${COLS.join(', ')}, repeat_id, paid) VALUES (?, ${COLS.map(() => '?').join(', ')}, ?, ?)`)
       .bind(id, ...vals(x), rid, x.spent_on <= today() ? 1 : 0),
   ])
 }
 
 export async function saveExpense(env: Env, e: Expense, x: ExpenseInput, markPaid: boolean) {
-  await env.DB.prepare(`UPDATE fin_expenses SET ${COLS.map((k) => `${k} = ?`).join(', ')}, paid = ? WHERE id = ?`)
+  await env.DB.prepare(`UPDATE fin_entries SET ${COLS.map((k) => `${k} = ?`).join(', ')}, paid = ? WHERE id = ?`)
     .bind(...vals(x), x.spent_on <= today() && (e.paid || markPaid) ? 1 : 0, e.id).run()
 }
 
@@ -69,9 +74,9 @@ export async function saveExpense(env: Env, e: Expense, x: ExpenseInput, markPai
 export async function saveReceipt(env: Env, id: string, f: SlipFile): Promise<boolean> {
   const key = `finance/expenses/${newId('fs')}`
   try {
-    const old = await env.DB.prepare('SELECT receipt_key AS k FROM fin_expenses WHERE id = ?').bind(id).first<{ k: string | null }>()
+    const old = await env.DB.prepare('SELECT receipt_key AS k FROM fin_entries WHERE id = ?').bind(id).first<{ k: string | null }>()
     await putFile(env, key, f.bytes, f.mime)
-    await env.DB.prepare('UPDATE fin_expenses SET receipt_key = ?, receipt_mime = ?, receipt_size = ? WHERE id = ?').bind(key, f.mime, f.bytes.byteLength, id).run()
+    await env.DB.prepare('UPDATE fin_entries SET receipt_key = ?, receipt_mime = ?, receipt_size = ? WHERE id = ?').bind(key, f.mime, f.bytes.byteLength, id).run()
     if (old?.k) await removeFile(env, old.k).catch(() => {})
     return true
   } catch (err) {
@@ -97,7 +102,7 @@ export async function runRepeats(env: Env) {
       // Saved together, so no month is added twice or missed.
       const res = await env.DB.batch([
         env.DB.prepare(
-          `INSERT OR IGNORE INTO fin_expenses (id, category, title, payee, amount, currency, spent_on, method, project_id, repeat_id, paid)
+          `INSERT OR IGNORE INTO fin_entries (id, category, title, payee, amount, currency, spent_on, method, project_id, repeat_id, paid)
            SELECT 'fx_' || id || '_' || next_on, category, title, payee, amount, currency, next_on, method, project_id, id, auto FROM fin_repeats WHERE id = ? AND active = 1 AND next_on = ?`,
         ).bind(r.id, on),
         env.DB.prepare('UPDATE fin_repeats SET next_on = ? WHERE id = ? AND active = 1 AND next_on = ?').bind(next, r.id, on),

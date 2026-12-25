@@ -120,8 +120,8 @@ test('nobody but the owner reaches any part of Finance', async () => {
   for (const k of ['owner', 'team', 'rev', 'free', 'a']) P[k] = await login(`${k}@example.com`)
   await P.owner.page('/finance')
   const id = await make({ title: 'SECRETQUOTE' })
-  const gets = ['', '/invoices', '/quotes', '/payments', '/retainers', '/clients', '/clients/ca', '/settings', '/new', `/docs/${id}`, `/docs/${id}/pdf`, `/docs/${id}/edit`, '/payments/x/pdf', '/slips/x', '/expenses', '/expenses/new', '/expenses/export.csv', '/expenses/x', '/expenses/x/receipt', '/export/invoices.csv', '/export/quotes.csv', '/export/payments.csv']
-  const posts = ['/docs', `/docs/${id}`, ...['issue', 'delete', 'send', 'remind', 'mark-sent', 'accept', 'decline', 'bill', 'copy', 'void', 'pay', 'refund', 'credit'].map((x) => `/docs/${id}/${x}`), '/payments/x/send', '/payments/x/void', '/payments/x/slip', '/slips/x/remove', '/settings/qr', '/settings/qr/remove', '/expenses', '/expenses/x', '/expenses/x/paid', '/expenses/x/delete', '/expenses/monthly/x', '/projects/pa/hold', '/clients/ca', '/retainers', '/retainers/x/stop', '/settings']
+  const gets = ['/../quick', '', '/invoices', '/quotes', '/payments', '/retainers', '/clients', '/clients/ca', '/settings', '/new', `/docs/${id}`, `/docs/${id}/pdf`, `/docs/${id}/edit`, '/payments/x/pdf', '/slips/x', '/expenses', '/expenses/new', '/expenses/export.csv', '/expenses/x', '/expenses/x/receipt', '/export/invoices.csv', '/export/quotes.csv', '/export/payments.csv']
+  const posts = ['/../quick', '/../quick/x/undo', '/docs', `/docs/${id}`, ...['issue', 'delete', 'send', 'remind', 'mark-sent', 'accept', 'decline', 'bill', 'copy', 'void', 'pay', 'refund', 'credit'].map((x) => `/docs/${id}/${x}`), '/payments/x/send', '/payments/x/void', '/payments/x/slip', '/slips/x/remove', '/settings/qr', '/settings/qr/remove', '/expenses', '/expenses/x', '/expenses/x/paid', '/expenses/x/delete', '/expenses/monthly/x', '/projects/pa/hold', '/clients/ca', '/retainers', '/retainers/x/stop', '/settings']
   for (const who of ['team', 'rev', 'free', 'a']) {
     for (const p of gets) { const r = await P[who].req(`/finance${p}`); assert.equal(r.status, 404, `${who} GET ${p}`); assert.ok(!(await r.text()).includes('SECRETQUOTE')) }
     for (const p of posts) assert.equal((await P[who].post(`/finance${p}`, form())).status, 404, `${who} POST ${p}`)
@@ -400,12 +400,12 @@ test('PAID is stamped on receipts and paid invoices, and the original stays clea
 })
 
 const spend = (extra = {}, bytes) => upload(P.owner, '/finance/expenses', { amount: '100', currency: 'MVR', category: 'Software', title: '', payee: '', spent_on: today, method: 'Card', note: '', project_id: '', repeat: 'no', ...extra }, bytes, 'r.png', 'receipt')
-const cost = (title) => sql(`SELECT * FROM fin_expenses WHERE title='${title}' ORDER BY spent_on`)
+const cost = (title) => sql(`SELECT * FROM fin_entries WHERE title='${title}' ORDER BY spent_on`)
 
 test('expenses: quick to add, once each, with a private receipt, and easy to fix', async () => {
   for (const bad of [{ amount: '' }, { amount: '-5' }, { category: 'Yacht' }, { spent_on: 'x' }]) assert.equal((await spend(bad)).status, 400, JSON.stringify(bad))
   assert.equal((await spend({ title: 'Bad file' }, Buffer.from('nope'))).status, 400)
-  assert.equal(sql('SELECT COUNT(*) n FROM fin_expenses')[0].n, 0)
+  assert.equal(sql('SELECT COUNT(*) n FROM fin_entries')[0].n, 0)
   // An amount and a kind is enough, and a double tap adds it once
   await Promise.all([spend({ key: 'fx_sa_m-e' }), spend({ key: 'fx_sa_m-e' })])
   assert.equal(cost('Software').length, 1)
@@ -465,4 +465,29 @@ test('monthly expenses: salaries wait to be paid, subscriptions count themselves
   assert.equal(cost('Pay Sam').length, 2, 'missed months are not added, and today is not added again')
   const after = sql("SELECT * FROM fin_repeats WHERE title='Pay Sam'")[0]
   assert.ok(after.next_on > today && after.amount === 850000)
+})
+
+test('quick add: money in and out from one screen, undo, and no double counting', async () => {
+  const quick = (extra, bytes) => upload(P.owner, '/quick', { flow: 'out', amount: '45', currency: 'MVR', category: 'Travel', title: 'Quick taxi', spent_on: today, method: 'Cash', ...extra }, bytes, 'r.png', 'receipt')
+  const sums = async () => { const [i, o] = [...(await P.owner.page('/quick')).matchAll(/this month<\/dt><dd>.*?MVR ([\d,.]+)/g)].map((m) => Number(m[1].replace(/,/g, ''))); return [i, o] }
+  assert.equal((await new Person().req('/quick')).headers.get('location'), '/login?next=%2Fquick', 'back to it after logging in')
+  const [in0, out0] = await sums()
+  assert.equal((await quick({ key: 'fx_quick1' })).status, 302)
+  assert.equal((await quick({ key: 'fx_quick1' })).status, 302)
+  assert.equal((await quick({ flow: 'in', category: 'Small job', title: 'Logo fix', amount: '700' }, PNG)).status, 302)
+  assert.deepEqual(await sums(), [in0 + 700, out0 + 45])
+  assert.ok(cost('Logo fix')[0].receipt_key)
+  // The wrong kind for the direction, no kind, a later date
+  for (const bad of [{ flow: 'in' }, { category: '' }, { spent_on: shift(1) }, { amount: '0' }]) assert.equal((await quick({ title: 'Never', ...bad })).status, 400, JSON.stringify(bad))
+  assert.equal(cost('Never').length, 0)
+  assert.ok((await P.owner.page('/quick?saved=fx_quick1')).includes('Undo'))
+  const full = await P.owner.page('/finance/expenses')
+  assert.ok(full.includes('Quick taxi') && full.includes('Other money in') && full.includes('Logo fix'))
+  assert.ok((await (await P.owner.req('/finance/expenses/export.csv')).text()).includes('In,Received,Small job,Logo fix'))
+  assert.equal((await P.owner.post('/quick/fx_quick1/undo')).status, 302)
+  assert.equal((await P.owner.post('/quick/fx_quick1/undo')).status, 404)
+  assert.deepEqual(await sums(), [in0 + 700, out0])
+  const m = await (await fetch(`${BASE}/quick.webmanifest`)).json()
+  assert.equal(m.start_url, '/quick')
+  for (const i of m.icons) assert.equal((await fetch(BASE + i.src)).status, 200)
 })

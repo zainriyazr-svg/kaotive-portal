@@ -141,7 +141,7 @@ CREATE TABLE fin_slips (
 CREATE INDEX fin_slips_payment ON fin_slips(payment_id);
 CREATE INDEX fin_slips_hash ON fin_slips(hash);
 
--- What the studio spends: purchases, salaries, subscriptions. Unlike invoices these stay editable.
+-- What the studio spends, and money in that isn't from an invoice. Unlike invoices these stay editable.
 CREATE TABLE fin_repeats (
   id           TEXT PRIMARY KEY,
   category     TEXT NOT NULL,
@@ -157,14 +157,15 @@ CREATE TABLE fin_repeats (
   active       INTEGER NOT NULL DEFAULT 1,
   created_at   INTEGER NOT NULL DEFAULT (unixepoch())
 );
-CREATE TABLE fin_expenses (
+CREATE TABLE fin_entries (
   id           TEXT PRIMARY KEY,
+  flow         TEXT NOT NULL DEFAULT 'out' CHECK (flow IN ('out','in')),
   category     TEXT NOT NULL,
   title        TEXT NOT NULL,
   payee        TEXT,
   amount       INTEGER NOT NULL CHECK (amount > 0),
   currency     TEXT NOT NULL CHECK (currency IN ('MVR','USD')),
-  spent_on     TEXT NOT NULL,                -- the day it was paid, or is due while paid = 0
+  spent_on     TEXT NOT NULL,                -- the day it was paid or came in, or is due while paid = 0
   method       TEXT NOT NULL,
   note         TEXT,
   project_id   TEXT REFERENCES projects(id),
@@ -175,7 +176,7 @@ CREATE TABLE fin_expenses (
   receipt_size INTEGER,
   created_at   INTEGER NOT NULL DEFAULT (unixepoch())
 );
-CREATE INDEX fin_expenses_day ON fin_expenses(spent_on);
+CREATE INDEX fin_entries_day ON fin_entries(spent_on);
 
 CREATE TABLE fin_events (
   id          TEXT PRIMARY KEY,

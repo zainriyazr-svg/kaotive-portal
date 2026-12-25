@@ -144,3 +144,13 @@ document.addEventListener('paste', (e) => {
 })
 // A picture dropped beside the box shouldn't open over the page.
 if (zones.length) for (const type of ['dragover', 'drop']) addEventListener(type, (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() })
+
+// ---------- Quick add ----------
+const flowForm = document.querySelector('[data-flow]')
+if (flowForm) {
+  // Only the kinds on screen count, so a hidden choice never blocks Save.
+  const match = () => { for (const f of flowForm.querySelectorAll('[data-for]')) f.disabled = f.dataset.for !== flowForm.elements.flow.value }
+  flowForm.addEventListener('change', match)
+  addEventListener('pageshow', match)
+  match()
+}

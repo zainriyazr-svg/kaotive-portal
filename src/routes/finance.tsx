@@ -56,7 +56,8 @@ const DONE: Record<string, string> = {
   unslipped: 'Transfer slip removed.',
   spent: 'Expense saved.',
   topay: "Saved under To pay. We'll remind you on the day.",
-  unspent: 'Expense deleted.',
+  income: 'Income saved.',
+  unspent: 'Deleted.',
   qr: 'QR code saved. New rufiyaa invoices will show it.',
   noqr: 'QR code removed.',
 }

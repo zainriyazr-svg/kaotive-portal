@@ -42,6 +42,7 @@ Quotes, invoices, receipts, credit notes, retainers and payment tracking, in pla
 - Amounts are whole laari or cents. All sums are in `src/finance/money.ts`.
 - A draft gets its number when it's issued. From then on, database triggers in migration 0010 refuse any change to it. Mistakes are voided or credited, and stay in the records.
 - Expenses (`src/routes/expenses.tsx`, `src/finance/expenses.ts`) cover purchases, salaries and subscriptions, and stay editable. Monthly ones either wait under "To pay" or count by themselves on the day. "Left over" is money received minus money spent that month, per currency. It isn't accounting profit.
+- `/quick` (`src/routes/quick.tsx`) is a one-screen money log to keep as a phone icon. It writes to the same records. Money in there is for income that isn't from an invoice; invoice payments are recorded on the invoice, so nothing counts twice.
 - Quotes start at KS-0016, after the last one in Zoho (KS-2026-0015).
 - GST is off until it's turned on in Finance settings. Then invoices become tax invoices. Have an accountant check them against MIRA's rules first.
 - PDFs are made by `src/finance/pdf-writer.ts`, which is small enough for the free plan's processing limit. It prints Latin letters only, so Thaana is refused when you save. The layout is in `src/finance/documents.ts`.
