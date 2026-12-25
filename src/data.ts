@@ -3,7 +3,7 @@ import { newId } from './crypto'
 import { fmtAt, readMark } from './marks'
 import { now, str } from './util'
 
-const D_SELECT = `SELECT d.*, p.name AS project_name, p.client_id, c.name AS client_name, c.phone AS client_phone,
+const D_SELECT = `SELECT d.*, IIF(p.single, NULL, p.name) AS project_name, p.client_id, c.name AS client_name, c.phone AS client_phone,
     c.review_required, u.name AS assignee_name,
     (SELECT v.published_at FROM versions v WHERE v.id = d.current_version_id) AS sent_at,
     p.release_hold,
@@ -21,7 +21,7 @@ export const getDeliverable = (env: Env, id: string) =>
   env.DB.prepare(`${D_SELECT} WHERE d.id = ?`).bind(id).first<Deliverable>()
 
 export const listDeliverables = (env: Env, where: string, binds: unknown[] = []) =>
-  env.DB.prepare(`${D_SELECT} WHERE ${where} ORDER BY d.due_on IS NULL, d.due_on, d.created_at DESC`)
+  env.DB.prepare(`${D_SELECT} WHERE ${where} ORDER BY d.due_on IS NULL, d.due_on, d.created_at DESC, d.rowid`)
     .bind(...binds).all<Deliverable>().then((r) => r.results)
 
 const T_SELECT = `SELECT t.*, u.name AS assignee_name, d.title AS deliverable_title, c.name AS client_name, d.hold, d.cancelled_at

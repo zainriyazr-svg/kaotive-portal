@@ -46,7 +46,8 @@ export type Deliverable = {
   updated_at: number
   delivered_at: number | null
   // joined
-  project_name: string
+  /** Empty for a task that stands alone. */
+  project_name: string | null
   client_id: string
   client_name: string
   client_phone: string | null

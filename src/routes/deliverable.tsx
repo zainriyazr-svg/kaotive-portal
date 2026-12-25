@@ -12,8 +12,9 @@ import { markLabels } from '../marks'
 import { previewKind } from '../storage'
 import { backTo, fmtSize, fmtTime, isHttpUrl, now, pick, str, today, TYPES, ymd } from '../util'
 import { isHeld } from '../finance/store'
+import { alone, readProject } from './projects'
 import { assigneeOptions, DetailFields, readDetails } from './work'
-import { TaskSection } from './tasks'
+import { StepSection } from './tasks'
 import { clientDeliverablePage } from './client'
 
 const CHANNELS = ['WhatsApp', 'Telegram', 'Phone call', 'Email', 'In person'] as const
@@ -47,8 +48,6 @@ const DONE: Record<string, string> = {
   delivered: 'Final files sent. This task is complete.',
   elsewhere: 'Marked as sent. This task is complete.',
   comment: 'Comment added.',
-  task: 'Step saved.',
-  removed: 'Step deleted.',
 }
 
 deliverables.get('/:id', async (c) => {
@@ -67,7 +66,7 @@ deliverables.get('/:id', async (c) => {
   const seen = (f: FileRow) => canSeeFile(user, d, f, b.versions.find((y) => y.id === f.version_id) ?? null)
   const working = b.files.filter((f) => f.category === 'working' && seen(f))
   const finals = b.files.filter((f) => f.category === 'final' && seen(f))
-  const [held, people, events, links, tasks] = await Promise.all([
+  const [held, people, events, links, tasks, siblings] = await Promise.all([
     studio ? isHeld(c.env, d.project_id) : false,
     studio ? assigneeOptions(c.env) : [],
     c.env.DB.prepare('SELECT actor, action, created_at FROM events WHERE deliverable_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 40').bind(d.id)
@@ -77,6 +76,10 @@ deliverables.get('/:id', async (c) => {
           .bind(d.id, now()).all<{ id: string; kind: string; recipient: string; expires_at: number }>().then((r) => r.results)
       : [],
     listTasks(c.env, 't.deliverable_id = ?', [d.id]).then((r) => r.filter((t) => canSeeTask(user, t))),
+    studio
+      ? c.env.DB.prepare("SELECT id, name FROM projects WHERE client_id = ? AND single = 0 AND (status = 'active' OR id = ?) ORDER BY name").bind(d.client_id, d.project_id)
+          .all<{ id: string; name: string }>().then((r) => r.results)
+      : [],
   ])
   const vLabel = (id: string | null) => {
     const y = b.versions.find((q) => q.id === id)
@@ -96,7 +99,7 @@ deliverables.get('/:id', async (c) => {
         <div class="head">
           <div class="crumbs">
             {studio ? <a href={`/clients/${d.client_id}`}>{d.client_name}</a> : <a href="/">Tasks</a>}
-            {user.role !== 'freelancer' && <a href={`/p/${d.project_id}`}>{d.project_name}</a>}
+            {user.role !== 'freelancer' && d.project_name && <a href={`/p/${d.project_id}`}>{d.project_name}</a>}
           </div>
           <div class="head-row"><Title>{d.title}</Title></div>
           <div class="row facts-row">
@@ -137,8 +140,6 @@ deliverables.get('/:id', async (c) => {
               {drafting && (!v || v.id === latest?.id) && <DraftEditor d={d} draft={draft} files={draft ? versionFiles : []} />}
             </section>
 
-            {(tasks.length > 0 || (studio && !d.cancelled_at)) && <TaskSection d={d} tasks={tasks} people={people} user={user} />}
-
             <section class="card">
               <div class="section-head"><h2>Internal notes</h2><Chip icon="lock">Team only</Chip></div>
               <div class="stack">
@@ -162,6 +163,7 @@ deliverables.get('/:id', async (c) => {
 
           <aside class="stack">
             {studio && !d.cancelled_at && <NextStep d={d} held={held} owner={user.role === 'owner'} latest={latest} b={b} finals={finals} links={links} portal={c.env.PORTAL_URL} />}
+            <StepSection d={d} steps={tasks} people={people} user={user} />
             {(d.stage === 'approved' || d.stage === 'delivered' || finals.length > 0) && (
               <FileCard title="Final files" help="Clean exports for the client. They can only download them once you send them." files={finals} d={d} canDelete={(f) => canDeleteFile(user, d, f, null)}
                 upload={studio && !d.cancelled_at ? 'final' : undefined} />
@@ -178,6 +180,15 @@ deliverables.get('/:id', async (c) => {
                   <summary>Edit details</summary>
                   <form method="post" action={`/d/${d.id}/details`} class="fields">
                     <DetailFields d={d} people={people} />
+                    {!held && siblings.length > 0 && (
+                      <div>
+                        <label for="project_id">Project</label>
+                        <select id="project_id" name="project_id">
+                          <option value={alone(d.client_id)}>None, just this task</option>
+                          {siblings.map((p) => <option value={p.id} selected={p.id === d.project_id}>{p.name}</option>)}
+                        </select>
+                      </div>
+                    )}
                     <button class="btn block" type="submit">Save details</button>
                   </form>
                 </details>
@@ -364,7 +375,7 @@ const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest
     const asked = b.decisions.at(-1)
     return (
       <div class={`card next t-${STAGE_LOOK[d.stage].tone}`}>
-        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Next step</p>
+        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Up next</p>
         <h3>{asked?.decision === 'changes' && asked.version_id === v?.id ? `${asked.by_name} asked for changes` : v && !isLocked ? 'Finish the draft and submit it' : 'Upload a version'}</h3>
         {!d.assignee_id && !d.external_name && <form method="post" action={`${url}/take`}><button class="btn block" type="submit"><Icon name="take" />Take it</button></form>}
       </div>
@@ -374,7 +385,7 @@ const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest
   if (d.stage === 'internal_review') {
     return (
       <div class={`card next t-${STAGE_LOOK[d.stage].tone}`}>
-        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Next step</p>
+        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Up next</p>
         <h3>Check v{v.number}, then send it to {d.client_name}</h3>
         <form method="post" action={`${url}/send`}><Vid v={v} /><button class="btn block" type="submit"><Icon name="send" />Send v{v.number} to client</button></form>
         <details>
@@ -411,7 +422,7 @@ const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest
     const own = b.files.filter((f) => f.version_id === v.id).length
     return (
       <div class={`card next t-${STAGE_LOOK[d.stage].tone}`}>
-        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Next step</p>
+        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Up next</p>
         <h3>{props.finals.length ? 'Send the final files' : 'Upload and send the final files'}</h3>
         <p class="small soft">{last?.decision === 'exempt' ? `Approval of v${v.number} was not required.` : `${last?.by_name ?? 'The client'} approved v${v.number}.`} The task is complete once they're sent.</p>
         {props.held ? <Pending /> : <form method="post" action={`${url}/deliver`} class="fields">
@@ -453,12 +464,18 @@ deliverables.post('/:id/details', requireStudio, async (c) => {
   const x = await load(c)
   if (!x) return c.notFound()
   const { d, user } = x
-  const v = await readDetails(c.env, await c.req.parseBody())
+  const f = await c.req.parseBody()
+  const v = await readDetails(c.env, f)
   if (!v.title) return go(c, d.id, { error: 'Give it a title.' })
+  // Freelancers read the activity list, so the project isn't named there. Moving is within the same client. While final files are held it waits, or moving would be a way around the hold.
+  const to = f.project_id === undefined ? null : await readProject(c.env, f.project_id)
+  const moved = !!to && to.id !== d.project_id
+  if (moved && to.client_id !== d.client_id) return c.notFound()
+  if (moved && (await isHeld(c.env, d.project_id))) return go(c, d.id, { error: 'Release pending. This task can\'t change project yet.' })
   await c.env.DB.batch([
-    c.env.DB.prepare('UPDATE deliverables SET title = ?, type = ?, brief = ?, due_on = ?, assignee_id = ?, external_name = ?, updated_at = unixepoch() WHERE id = ?')
-      .bind(v.title, v.type, v.brief, v.due_on, v.assignee_id, v.external_name, d.id),
-    logEvent(c.env, d.id, user.name, 'edited the details'),
+    c.env.DB.prepare('UPDATE deliverables SET project_id = ?, title = ?, type = ?, brief = ?, due_on = ?, assignee_id = ?, external_name = ?, updated_at = unixepoch() WHERE id = ?')
+      .bind(moved ? to.id : d.project_id, v.title, v.type, v.brief, v.due_on, v.assignee_id, v.external_name, d.id),
+    logEvent(c.env, d.id, user.name, moved ? 'moved this to another project' : 'edited the details'),
   ])
   if (v.assignee_id && v.assignee_id !== d.assignee_id) {
     notify(c, { ...d, assignee_id: v.assignee_id }, ['assignee'], { subject: `New work: ${v.title}`, line: `${user.name} assigned you "${v.title}" for ${d.client_name}.` })

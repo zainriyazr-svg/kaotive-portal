@@ -25,7 +25,9 @@ With `EMAIL_PROVIDER=log` (the default), login codes print in the terminal inste
 
 In the interface everything is called a task. In the code there are two kinds: a **deliverable** (client work with versions and approvals) and a **task** (a step inside a deliverable, or a studio job with no client). Clients never see steps or studio jobs.
 
-The studio home has two tabs, My tasks and All tasks, and either can be shown as a list or a board (`?tab=all`, `?as=board`, plus `view`, `client`, `who` and `day` filters). Both group work by stage. Work nobody has shows a "Take it" button. Cards open the work instead of dragging, because moving a stage means doing its step (uploading, checking, approving).
+The studio home has two tabs, My tasks and All tasks, and either can be shown as a list or a board (`?tab=all`, `?as=board`, plus `view`, `client`, `who` and `day` filters). Both group work by stage. Work nobody has shows a "Take it" button. Cards open the work instead of dragging, because moving a stage means uploading, checking or approving.
+
+Steps are an optional checklist inside a deliverable, one level only: type a line and press Enter, or paste a list. A person and a date are optional. Steps never get their own row, card, page or status. A person given a step sees its task under My tasks with "Your step", and a step's date counts in Due today and Overdue. A step that grows can be turned into its own task.
 
 `/d/new` is the one form for new work. Picking a client's project creates a deliverable, picking Studio creates a studio task. Files added there are uploaded once the task exists, and stay with the team.
 
@@ -48,9 +50,17 @@ Every task row and card starts with `Edge`, a 4px bar in the colour from `edgeTo
 
 People, clients and work types stay neutral. The dashboard tiles only light up when there is something in them.
 
+## Projects
+
+A project holds the tasks that finish something together (`src/routes/projects.tsx`). Database triggers in migration 0030 keep its status right: it completes when every task in it is delivered, and opens again when a task is added, restored or gets a new version. Retainer months only complete when someone says so, because more work can still come.
+
+A task can also stand alone. In the database it still needs a project, so each client gets one hidden holder (`projects.single = 1`, named "Individual tasks") the first time. `project_name` is empty for those tasks, so screens show only the client.
+
+Templates (`src/routes/templates.tsx`, migration 0031) hold the usual tasks for a kind of project. Anyone in the studio can edit them under Projects > Templates. A project copies the ticked tasks once, so later edits never touch it.
+
 ## How work moves
 
-Client > project (or retainer cycle) > deliverable > versions. A deliverable goes To do, In progress, Internal review, Client review, Approved, Delivered.
+Client > project (or retainer month) > deliverable > versions. A deliverable goes To do, In progress, Internal review, Client review, Approved, Delivered.
 
 Approval doesn't finish a task. It stays open, and can go overdue, until the final files are sent. Sending them from the portal lets the client download them. "Already sent another way" only records where they went. A freelancer's part ends at approval, because only the studio sends final files.
 

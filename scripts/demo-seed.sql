@@ -28,3 +28,6 @@ INSERT OR IGNORE INTO tasks (id, deliverable_id, title, note, assignee_id, exter
   ('t_demo_3', 'd_demo_1', 'Resize for stories', NULL, NULL, NULL, date('now', '+2 days'), NULL),
   ('t_demo_4', 'd_demo_4', 'Vector clean-up', NULL, 'u_demo_freelancer', NULL, date('now', '+8 days'), NULL),
   ('t_demo_5', NULL, 'Update the studio showreel', NULL, 'u_demo_team', NULL, date('now', '-1 day'), NULL);
+INSERT OR IGNORE INTO projects (id, client_id, name, kind, single) VALUES ('p_demo_single', 'c_demo_shop', 'Individual tasks', 'project', 1);
+INSERT OR IGNORE INTO deliverables (id, project_id, title, type, stage, assignee_id, due_on) VALUES
+  ('d_demo_6', 'p_demo_single', 'Eid closing hours post', 'static', 'todo', 'u_demo_team', date('now', '+3 days'));

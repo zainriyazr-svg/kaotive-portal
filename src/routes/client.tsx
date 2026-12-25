@@ -63,7 +63,7 @@ export async function clientHome(env: AppEnv['Bindings'], user: User) {
                         <div class="thumb">
                           {!t ? <TypeTile type={d.type} /> : (previewKind(t.mime) === 'image' ? <img src={`/files/${t.id}`} alt="" /> : <video src={`/files/${t.id}#t=0.1`} preload="metadata" muted playsinline></video>)}
                         </div>
-                        <div class="text"><h3>{d.title}</h3><span class="small muted">{TYPES[d.type]} · {d.project_name}</span><span class="btn">Review</span></div>
+                        <div class="text"><h3>{d.title}</h3><span class="small muted">{TYPES[d.type]}{d.project_name && ` · ${d.project_name}`}</span><span class="btn">Review</span></div>
                       </a>
                     )
                   })}
@@ -111,7 +111,7 @@ const Rows = (props: { title: string; tone: Tone; icon: IconName; rows: Delivera
           <Edge tone={clientLook(d).tone} />
           <div class="wk simple">
             <div class="lead">{previewKind(props.thumbs.get(d.id)?.mime ?? '') === 'image' ? <span class="tile art"><img src={`/files/${props.thumbs.get(d.id)!.id}`} alt="" loading="lazy" /></span> : <TypeTile type={d.type} />}</div>
-            <div class="main"><a class="title" href={`/d/${d.id}`}>{d.title}</a><div class="small muted">{TYPES[d.type]} · {d.project_name}</div></div>
+            <div class="main"><a class="title" href={`/d/${d.id}`}>{d.title}</a><div class="small muted">{TYPES[d.type]}{d.project_name && ` · ${d.project_name}`}</div></div>
             <div class="end"><ClientPill d={d} /></div>
           </div>
         </li>
@@ -151,7 +151,7 @@ export const ReviewView = (props: {
       <div class="head">
         {props.crumb && <div class="crumbs back"><a href="/">Home</a></div>}
         <Title>{d.title}</Title>
-        <div class="row">{!props.replaced && <ClientPill d={d} />}<span class="small muted">{TYPES[d.type]} · {d.project_name}</span></div>
+        <div class="row">{!props.replaced && <ClientPill d={d} />}<span class="small muted">{TYPES[d.type]}{d.project_name && ` · ${d.project_name}`}</span></div>
       </div>
       {(props.notice.error || (props.notice.done && SAID[props.notice.done]) || props.replaced || (v && !latest)) && (
         <div class="stack" style="margin-bottom:24px">
