@@ -13,20 +13,23 @@ import {
   type LineInput, type Step,
 } from '../finance/money'
 import {
-  addCredit, addPayment, addRefund, billNextStep, createDraft, finEvent, fullDay, getBilling, getDoc, getInvoice, getLines, getPayments, getSettings,
-  issue, listBilling, listDocs, listInvoices, nextStep, partiesOf, runRetainers, saveDraft, stateOf, voidDoc,
-  type Billing, type Buyer, type Doc, type DraftInput, type Invoice, type Payment, type Retainer, type Settings, type State,
+  addCredit, addPayment, addRefund, billNextStep, createDraft, finEvent, fullDay, getBilling, getDoc, getInvoice, getLines, getPayments, getSettings, getSlips,
+  issue, listBilling, listDocs, listInvoices, lookAlikes, nextStep, partiesOf, readSlip, runRetainers, saveDraft, saveSlip, stateOf, voidDoc,
+  type Billing, type Buyer, type Doc, type DraftInput, type Invoice, type Payment, type Retainer, type Settings, type Slip, type State,
 } from '../finance/store'
 import { docPdf, docTitle, fileName, receiptPdf } from '../finance/documents'
+import { drawQr, isDark, readPayQr, type Qr } from '../finance/qr'
+import { removeFile, serveFile } from '../storage'
+import { monthMoney, runRepeats, toPay } from '../finance/expenses'
 import { unprintable } from '../finance/pdf-writer'
 
 // Owner only, all of it: pages, PDFs, exports and forms. Everyone else gets the same "Not found" as a page that doesn't exist.
 export const finance = new Hono<AppEnv>()
 finance.use('*', requireOwner)
 
-type Ctx = Context<AppEnv>
+export type Ctx = Context<AppEnv>
 const METHODS = ['BML transfer', 'Other bank transfer', 'Cash', 'Payoneer', 'Other'] as const
-const go = (c: Ctx, path: string, q: { error?: string; done?: string } = {}) => {
+export const go = (c: Ctx, path: string, q: { error?: string; done?: string } = {}) => {
   const p = new URLSearchParams(q as Record<string, string>).toString()
   return c.redirect(`/finance${path}${p ? `?${p}` : ''}`)
 }
@@ -51,14 +54,21 @@ const DONE: Record<string, string> = {
   held: 'Final files are on hold. The team only sees "Release pending".',
   released: 'Final files can be delivered.',
   copied: 'Copied to a new draft.',
+  slip: 'Transfer slip saved with the payment.',
+  unslipped: 'Transfer slip removed.',
+  spent: 'Expense saved.',
+  topay: "Saved under To pay. We'll remind you on the day.",
+  unspent: 'Expense deleted.',
+  qr: 'QR code saved. New rufiyaa invoices will show it.',
+  noqr: 'QR code removed.',
 }
 
 const TABS = [
-  ['/finance', 'Overview'], ['/finance/invoices', 'Invoices'], ['/finance/quotes', 'Quotes'], ['/finance/payments', 'Payments'],
+  ['/finance', 'Overview'], ['/finance/expenses', 'Expenses'], ['/finance/invoices', 'Invoices'], ['/finance/quotes', 'Quotes'], ['/finance/payments', 'Payments'],
   ['/finance/retainers', 'Retainers'], ['/finance/clients', 'Clients'], ['/finance/settings', 'Settings'],
 ]
 
-const Page = (props: { c: Ctx; title: string; tab?: string; crumbs?: Child; action?: Child; sub?: Child; narrow?: boolean; error?: string; children: Child }) => {
+export const Page = (props: { c: Ctx; title: string; tab?: string; crumbs?: Child; action?: Child; sub?: Child; narrow?: boolean; error?: string; children: Child }) => {
   const { c } = props
   const error = props.error ?? c.req.query('error')
   const done = c.req.query('done')
@@ -91,6 +101,17 @@ const LOOK: Record<State['id'], { tone: Tone; icon: IconName }> = {
 const Pill = (props: { s: State }) => <Chip {...LOOK[props.s.id]}>{props.s.label}</Chip>
 const Empty = (props: { children: Child }) => <div class="empty">{props.children}</div>
 
+/** One picture or PDF: drop it, paste it or choose it. Pasting anywhere on the page fills the first one showing. */
+export const Drop = (props: { id: string; name: string; title: string; help: string; accept: string; qr?: boolean }) => (
+  <div class="fin-drop" data-slip data-qr={props.qr ? '1' : undefined}>
+    <div class="drop"><strong>{props.title}</strong><span>{props.help}</span><input type="file" id={props.id} name={props.name} accept={props.accept} aria-label={props.title} /></div>
+    <div class="fin-picked" hidden><img alt="" hidden /><span></span><button class="btn quiet small" type="button" data-slip-clear>Remove</button></div>
+    <button class="btn ghost small" type="button" data-slip-paste hidden>Paste picture</button>
+  </div>
+)
+const SLIP = 'image/png,image/jpeg,image/webp,application/pdf'
+export { Empty, Pill, SLIP }
+
 const KIND: Record<string, string> = { quote: 'quote', invoice: 'invoice', credit: 'credit note' }
 const dueText = (d: Doc) => {
   if (d.status === 'draft') return 'Not issued'
@@ -120,33 +141,32 @@ const DocRows = (props: { rows: (Doc | Invoice)[]; hideClient?: boolean }) => (
 )
 
 /** One total per currency, since rufiyaa and dollars can't be added together. */
-const Sum = (props: { rows: { currency: string; n: number }[] }) => {
+export const Sum = (props: { rows: { currency: string; n: number }[] }) => {
   const by = CURRENCIES.map((cur) => ({ cur, n: props.rows.filter((r) => r.currency === cur).reduce((s, r) => s + r.n, 0) })).filter((x) => x.n !== 0)
   return <b>{by.length ? by.map((x) => <span>{money(x.n, x.cur)}</span>) : <span>MVR 0.00</span>}</b>
 }
 
 // ---------- Overview ----------
 finance.get('/', async (c) => {
-  await runRetainers(c.env)
+  await Promise.all([runRetainers(c.env), runRepeats(c.env)])
   const t = today(), month = t.slice(0, 7)
-  const [inv, quotes, s, income] = await Promise.all([
+  const [inv, quotes, s, flow, bills] = await Promise.all([
     listInvoices(c.env, "i.status IN ('draft','issued')"),
     listDocs(c.env, 'quote', "d.status IN ('draft','issued')"),
     getSettings(c.env),
-    c.env.DB.prepare(
-      `SELECT d.currency, SUM(CASE p.kind WHEN 'payment' THEN p.amount ELSE -p.amount END) AS n FROM fin_payments p JOIN fin_docs d ON d.id = p.invoice_id
-       WHERE p.void_at IS NULL AND substr(p.paid_on, 1, 7) = ? GROUP BY d.currency`,
-    ).bind(month).all<{ currency: string; n: number }>().then((r) => r.results),
+    monthMoney(c.env, month),
+    toPay(c.env),
   ])
+  const income = flow.received
   const open = inv.filter((i) => i.status === 'issued' && i.balance > 0)
   const late = open.filter((i) => i.due_on! < t)
   const drafts = [...inv.filter((i) => i.status === 'draft'), ...quotes.filter((q) => q.status === 'draft')]
   const refunds = inv.filter((i) => i.status === 'issued' && i.balance < 0)
   const waiting = quotes.filter((q) => q.status === 'issued')
   const owed = (rows: Invoice[]) => rows.map((i) => ({ currency: i.currency, n: i.balance }))
-  const setup = [!s.bank_mvr && 'your bank details', !s.address && 'your address', !s.email && 'your email'].filter(Boolean)
+  const setup = [!s.bank_mvr && !s.pay_qr && 'your bank details', !s.address && 'your address', !s.email && 'your email'].filter(Boolean)
   return c.html(
-    <Page c={c} title="Finance" tab="/finance" action={<><a class="btn ghost" href="/finance/new?kind=invoice">New invoice</a><a class="btn" href="/finance/new?kind=quote">New quote</a></>}>
+    <Page c={c} title="Finance" tab="/finance" action={<><a class="btn" href="/finance/expenses/new">Add expense</a><a class="btn ghost" href="/finance/new?kind=invoice">New invoice</a><a class="btn ghost" href="/finance/new?kind=quote">New quote</a></>}>
       {setup.length > 0 && (
         <div class="card next" style="margin-bottom:32px"><h3>Finish setting up</h3><p class="soft">Add {setup.join(' and ').replace(/ and (?=.* and )/g, ', ')} so they show on your PDFs.</p><a class="btn" href="/finance/settings">Open settings</a></div>
       )}
@@ -156,6 +176,11 @@ finance.get('/', async (c) => {
         <a class={`stat t-green ${income.length ? 'on' : ''}`} href="/finance/payments"><span class="stat-h"><Icon name="approved" />Received this month</span><Sum rows={income} /></a>
       </div>
       <div class="stack wide">
+        <section class="card fin-out">
+          <div><h2>Spending this month</h2><p class="small muted">{bills.length ? `${bills.length} still to pay` : 'Nothing waiting to be paid'}</p></div>
+          <dl><div><dt>Spent</dt><dd><Sum rows={flow.spent} /></dd></div><div><dt>Left over</dt><dd><Sum rows={flow.left} /></dd></div></dl>
+          <a class="btn ghost small" href="/finance/expenses">Open expenses</a>
+        </section>
         {late.length > 0 && <section><div class="section-head"><h2>Overdue</h2></div><DocRows rows={late} /></section>}
         {refunds.length > 0 && <section><div class="section-head"><h2>Refunds you owe</h2></div><DocRows rows={refunds} /></section>}
         {drafts.length > 0 && <section><div class="section-head"><h2>Drafts to finish</h2></div><DocRows rows={drafts} /></section>}
@@ -236,8 +261,8 @@ const cell = (v: string | number | null | undefined) => {
   if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
-const dec = (n: number) => Number(plain(n)) // a real number, so negatives stay numbers
-function csv(c: Ctx, name: string, rows: (string | number | null | undefined)[][]) {
+export const dec = (n: number) => Number(plain(n)) // a real number, so negatives stay numbers
+export function csv(c: Ctx, name: string, rows: (string | number | null | undefined)[][]) {
   c.header('Content-Type', 'text/csv; charset=utf-8')
   c.header('Content-Disposition', `attachment; filename="kaotive-${name}-${today()}.csv"`)
   return c.body(`\ufeff${rows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`)
@@ -467,7 +492,9 @@ function letter(d: Doc | Invoice, buyer: Buyer, seller: { name: string }) {
     ? `${hi}\n\nHere is ${what} for ${d.title}, for ${money(d.total, d.currency)}. It's valid until ${fullDay(d.due_on!)}. Reply to let us know if you'd like to go ahead, or if you have any questions.\n\nThank you,\n${seller.name}`
     : d.kind === 'credit'
       ? `${hi}\n\nHere is ${what}, for ${money(d.total, d.currency)}.\n\nThank you,\n${seller.name}`
-      : `${hi}\n\nHere is ${what} for ${d.title}, for ${money(d.total, d.currency)}, due by ${fullDay(d.due_on!)}. The bank details are on the PDF. Please use ${d.number} as the reference.\n\nThank you,\n${seller.name}`
+      : 'balance' in d && d.balance <= 0
+        ? `${hi}\n\nThank you, ${what} for ${d.title} is paid in full. Your paid copy is attached.\n\n${seller.name}`
+      : `${hi}\n\nHere is ${what} for ${d.title}, for ${money(d.total, d.currency)}, due by ${fullDay(d.due_on!)}. The PDF shows how to pay. Please use ${d.number} as the reference.\n\nThank you,\n${seller.name}`
   const remind = 'balance' in d
     ? `${hi}\n\nA quick reminder that ${money(d.balance, d.currency)} for invoice ${d.number} ${d.due_on! < today() ? 'was' : 'is'} due on ${fullDay(d.due_on!)}. If you've already sent it, please share the transfer slip with us.\n\nThank you,\n${seller.name}`
     : ''
@@ -479,12 +506,13 @@ finance.get('/docs/:id', async (c) => {
   if (!base) return c.notFound()
   const inv = base.kind === 'invoice' ? await getInvoice(c.env, base.id) : null
   const d: Doc | Invoice = inv ?? base
-  const [lines, pays, who, billing, source, linked, events, project] = await Promise.all([
+  const [lines, pays, who, billing, source, linked, events, project, slips, alike] = await Promise.all([
     getLines(c.env, d.id), inv ? getPayments(c.env, d.id) : [], partiesOf(c.env, d), getBilling(c.env, d.client_id),
     d.source_id ? getDoc(c.env, d.source_id) : null,
     d.kind === 'quote' ? listInvoices(c.env, 'i.source_id = ?', [d.id]) : inv ? listDocs(c.env, 'credit', 'd.source_id = ?', [d.id]) : [],
     c.env.DB.prepare('SELECT actor, action, created_at FROM fin_events WHERE doc_id = ? ORDER BY created_at DESC, rowid DESC').bind(d.id).all<{ actor: string; action: string; created_at: number }>().then((r) => r.results),
     d.project_id ? c.env.DB.prepare('SELECT id, name, release_hold FROM projects WHERE id = ?').bind(d.project_id).first<{ id: string; name: string; release_hold: number }>() : null,
+    inv ? getSlips(c.env, d.id) : [], inv ? lookAlikes(c.env, d.id) : [],
   ])
   const state = stateOf(d)
   const at = `/finance/docs/${d.id}`
@@ -520,7 +548,8 @@ finance.get('/docs/:id', async (c) => {
     </details>
   )
   const PayForm = (p: { refund?: boolean; max: number }) => (
-    <form method="post" action={`${at}/${p.refund ? 'refund' : 'pay'}`} class="fields">
+    <form method="post" action={`${at}/${p.refund ? 'refund' : 'pay'}`} enctype="multipart/form-data" class="fields">
+      <Drop id="slip" name="slip" title={p.refund ? 'Your transfer slip' : "Client's BML receipt"} help="Drop it here, paste it, or tap to choose. Optional." accept={SLIP} />
       <div><label for="amount">Amount ({d.currency})</label><input id="amount" name="amount" inputmode="decimal" required value={plain(p.max)} /></div>
       <div class="fields">
         <div><label for="paid_on">Date</label><input id="paid_on" name="paid_on" type="date" required max={today()} value={today()} /></div>
@@ -578,14 +607,28 @@ finance.get('/docs/:id', async (c) => {
                           </div>
                         )}
                       </div>
+                      {alike.filter((x) => x.payment_id === p.id).slice(0, 1).map((x) => (
+                        <p class="error fin-alike">{x.number} on {x.invoice_number} has the same slip or bank reference. Check this transfer isn't counted twice.</p>
+                      ))}
+                      {slips.filter((x) => x.payment_id === p.id).map((x) => (
+                        <div class="fin-picked">
+                          <a href={`/finance/slips/${x.id}`} target="_blank" rel="noopener">{x.mime.startsWith('image/') ? <img src={`/finance/slips/${x.id}`} alt="Transfer slip" loading="lazy" /> : 'Open the slip (PDF)'}</a>
+                          <span class="small muted">Transfer slip</span>
+                          <form method="post" action={`/finance/slips/${x.id}/remove`}><button class="btn quiet small" type="submit">Remove</button></form>
+                        </div>
+                      ))}
                       {p.void_at ? <p class="small muted">Voided: {p.void_reason}</p> : (
                         <details>
-                          <summary>{p.sent_at ? `Receipt emailed ${fmtTime(p.sent_at)}` : p.number ? 'Email the receipt or fix a mistake' : 'Fix a mistake'}</summary>
+                          <summary>{p.sent_at ? `Receipt emailed ${fmtTime(p.sent_at)}` : p.number ? 'Email the receipt, add a slip or fix a mistake' : 'Add a slip or fix a mistake'}</summary>
                           {p.number && (
                             <form method="post" action={`/finance/payments/${p.id}/send`} class="row fin-inline">
                               <input name="to" type="email" required aria-label="Email the receipt to" value={who.buyer.email ?? billing?.email ?? ''} placeholder="client@business.mv" /><button class="btn ghost" type="submit">Email receipt</button>
                             </form>
                           )}
+                          <form method="post" action={`/finance/payments/${p.id}/slip`} enctype="multipart/form-data" class="fields fin-addslip">
+                            <Drop id={`slip_${p.id}`} name="slip" title="Add the BML receipt" help="Drop it here, paste it, or tap to choose." accept={SLIP} />
+                            <button class="btn ghost" type="submit">Save slip</button>
+                          </form>
                           <form method="post" action={`/finance/payments/${p.id}/void`} class="row fin-inline">
                             <input name="reason" required maxlength={300} aria-label="Why it's wrong" placeholder="Entered twice" /><button class="btn ghost" type="submit">Void this entry</button>
                           </form>
@@ -636,7 +679,9 @@ finance.get('/docs/:id', async (c) => {
             </>
           )}
           {inv && inv.status === 'issued' && inv.balance < 0 && <div class="card next"><p class="eyebrow">Next step</p><h3>Refund {money(-inv.balance, inv.currency)}</h3><PayForm refund max={-inv.balance} /></div>}
-          {inv && inv.status === 'issued' && inv.balance === 0 && <div class="card"><p class="eyebrow">Done</p><h3>{state.label === 'Credited' ? 'Fully credited' : 'Paid in full'}</h3><Share /></div>}
+          {inv && inv.status === 'issued' && inv.balance === 0 && <div class="card"><p class="eyebrow">Done</p><h3>{state.label === 'Credited' ? 'Fully credited' : 'Paid in full'}</h3>
+            {state.label === 'Paid' && <p class="small soft">The PDF now has a PAID stamp. <a href={`${at}/pdf?original=1`} target="_blank" rel="noopener">Open it without the stamp</a></p>}
+            <Share />{state.label === 'Paid' && <details><summary>Email the paid copy</summary><Send what="send" /></details>}</div>}
           {d.kind === 'credit' && <div class="card"><h3>Credit note</h3><Share /><details open={!d.sent_at}><summary>Send it to the client</summary><Send what="send" /></details></div>}
 
           {project && d.kind !== 'credit' && (
@@ -674,14 +719,19 @@ finance.get('/docs/:id', async (c) => {
 function pdf(c: Ctx, bytes: Uint8Array, name: string) {
   return c.body(bytes as Uint8Array<ArrayBuffer>, 200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${name}"` })
 }
-async function makePdf(c: Ctx, d: Doc) {
-  const [lines, who, source] = await Promise.all([getLines(c.env, d.id), partiesOf(c.env, d), d.source_id ? getDoc(c.env, d.source_id) : null])
-  return { bytes: docPdf(d, lines, who.seller, who.buyer, { sourceNumber: source?.number }), name: fileName(d.number, who.buyer), who }
+/** A paid invoice comes out stamped PAID, unless the original is asked for. */
+async function makePdf(c: Ctx, d: Doc, original = false) {
+  const [lines, who, source, inv, last] = await Promise.all([
+    getLines(c.env, d.id), partiesOf(c.env, d), d.source_id ? getDoc(c.env, d.source_id) : null, d.kind === 'invoice' && !original ? getInvoice(c.env, d.id) : null,
+    c.env.DB.prepare("SELECT MAX(paid_on) AS on_day FROM fin_payments WHERE invoice_id = ? AND kind = 'payment' AND void_at IS NULL").bind(d.id).first<{ on_day: string | null }>(),
+  ])
+  const money = inv && { paid: inv.paid, credited: inv.credited, balance: inv.balance, paidOn: last?.on_day ?? null }
+  return { bytes: docPdf(d, lines, who.seller, who.buyer, { sourceNumber: source?.number, money }), name: fileName(d.number, who.buyer), who }
 }
 finance.get('/docs/:id/pdf', async (c) => {
   const d = await getDoc(c.env, c.req.param('id'))
   if (!d) return c.notFound()
-  const x = await makePdf(c, d)
+  const x = await makePdf(c, d, c.req.query('original') === '1')
   return pdf(c, x.bytes, x.name)
 })
 
@@ -774,9 +824,8 @@ finance.post('/docs/:id/void', async (c) => {
   return go(c, `/docs/${d.id}`, (await voidDoc(c.env, d, reason, c.get('user')!.name)) ? { done: 'voided' } : { error: "It has payments, credits or invoices linked to it, so it can't be voided. Use a credit note instead." })
 })
 
-/** Shared by payments, refunds. Returns the clean values, or what's wrong. */
-async function readMoney(c: Ctx) {
-  const f = await c.req.parseBody()
+/** Shared by payments and refunds. Returns the clean values, or what's wrong. */
+async function readMoney(f: Record<string, unknown>) {
   const n = parseMoney(f.amount), on = ymd(f.paid_on), reference = str(f.reference, 120)
   if (!n) return 'Enter an amount, such as 2000 or 2,000.50.'
   if (!on || on > today()) return 'The date should be today or earlier.'
@@ -787,11 +836,18 @@ finance.post('/docs/:id/:what{pay|refund}', async (c) => {
   const { id, what } = c.req.param()
   const inv = await getInvoice(c.env, id)
   if (!inv) return c.notFound()
-  const x = await readMoney(c)
+  const f = await c.req.parseBody()
+  const x = await readMoney(f)
   if (typeof x === 'string') return go(c, `/docs/${id}`, { error: x })
+  const slip = await readSlip(f.slip)
+  if (typeof slip === 'string') return go(c, `/docs/${id}`, { error: slip })
   const actor = c.get('user')!.name
-  if (what === 'refund') return go(c, `/docs/${id}`, (await addRefund(c.env, inv, x, actor)) ? { done: 'refunded' } : { error: "That's more than you owe them." })
-  return go(c, `/docs/${id}`, (await addPayment(c.env, inv, x, actor)) ? { done: 'paid' } : { error: `That's more than what's left to pay (${money(Math.max(inv.balance, 0), inv.currency)}).` })
+  const made = what === 'refund' ? await addRefund(c.env, inv, x, actor) : await addPayment(c.env, inv, x, actor)
+  if (!made) return go(c, `/docs/${id}`, { error: what === 'refund' ? "That's more than you owe them." : `That's more than what's left to pay (${money(Math.max(inv.balance, 0), inv.currency)}).` })
+  const done = what === 'refund' ? 'refunded' : 'paid'
+  // The payment counts even if the picture can't be stored.
+  if (slip && !(await saveSlip(c.env, made, id, slip, actor))) return go(c, `/docs/${id}`, { done, error: "The slip couldn't be saved. Add it again under the payment." })
+  return go(c, `/docs/${id}`, { done })
 })
 finance.post('/docs/:id/credit', async (c) => {
   const inv = await getInvoice(c.env, c.req.param('id'))
@@ -834,6 +890,26 @@ finance.post('/payments/:id/send', async (c) => {
     finEvent(c.env, d.id, c.get('user')!.name, `emailed receipt ${p.number} to ${to}`),
   ])
   return go(c, `/docs/${d.id}`, { done: sentAs(c) })
+})
+finance.post('/payments/:id/slip', async (c) => {
+  const x = await loadPayment(c, c.req.param('id'))
+  if (!x || x.p.void_at) return c.notFound()
+  const slip = await readSlip((await c.req.parseBody()).slip)
+  if (!slip || typeof slip === 'string') return go(c, `/docs/${x.d.id}`, { error: slip ?? 'Choose a slip first.' })
+  return go(c, `/docs/${x.d.id}`, (await saveSlip(c.env, x.p.id, x.d.id, slip, c.get('user')!.name)) ? { done: 'slip' } : { error: "The slip couldn't be saved. Try again." })
+})
+const loadSlip = (c: Ctx) =>
+  c.env.DB.prepare('SELECT s.*, p.invoice_id FROM fin_slips s JOIN fin_payments p ON p.id = s.payment_id WHERE s.id = ?').bind(c.req.param('id')).first<Slip & { invoice_id: string }>()
+finance.get('/slips/:id', async (c) => {
+  const s = await loadSlip(c)
+  return s ? serveFile(c.env, s, { range: c.req.header('range') }) : c.notFound()
+})
+finance.post('/slips/:id/remove', async (c) => {
+  const s = await loadSlip(c)
+  if (!s) return c.notFound()
+  await removeFile(c.env, s.storage_key)
+  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM fin_slips WHERE id = ?').bind(s.id), finEvent(c.env, s.invoice_id, c.get('user')!.name, 'removed a transfer slip')])
+  return go(c, `/docs/${s.invoice_id}`, { done: 'unslipped' })
 })
 finance.post('/payments/:id/void', async (c) => {
   const x = await loadPayment(c, c.req.param('id'))
@@ -1003,6 +1079,25 @@ finance.post('/retainers/:id/:state{start|stop}', async (c) => {
 // ---------- Settings ----------
 const COUNTERS: [string, string][] = [['quote', 'Quotes'], ['invoice', 'Invoices'], ['receipt', 'Receipts'], ['credit', 'Credit notes']]
 type Counter = { kind: string; prefix: string; next: number }
+const QrPicture = (props: { q: Qr }) => {
+  const { q } = props
+  let d = ''
+  for (let r = 0; r < q.size; r++) for (let x = 0; x < q.size; x++) if (isDark(q, r, x)) d += `M${x} ${r}h1v1h-1z`
+  return <svg viewBox={`-4 -4 ${q.size + 8} ${q.size + 8}`} role="img" aria-label="Your QR code" shape-rendering="crispEdges"><rect x="-4" y="-4" width={q.size + 8} height={q.size + 8} fill="#fff" /><path d={d} /></svg>
+}
+finance.post('/settings/qr', async (c) => {
+  const payload = str((await c.req.parseBody()).payload, 600)
+  if (!payload || !readPayQr(payload)) return go(c, '/settings', { error: "That isn't a PayMV QR code. Use the one from your BML app." })
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE fin_settings SET pay_qr = ?, pay_qr_bits = ? WHERE id = 1').bind(payload, JSON.stringify(drawQr(payload))),
+    finEvent(c.env, null, c.get('user')!.name, 'changed the payment QR code'),
+  ])
+  return go(c, '/settings', { done: 'qr' })
+})
+finance.post('/settings/qr/remove', async (c) => {
+  await c.env.DB.batch([c.env.DB.prepare('UPDATE fin_settings SET pay_qr = NULL, pay_qr_bits = NULL WHERE id = 1'), finEvent(c.env, null, c.get('user')!.name, 'removed the payment QR code')])
+  return go(c, '/settings', { done: 'noqr' })
+})
 finance.get('/settings', async (c) => {
   const [s, counters] = await Promise.all([getSettings(c.env), c.env.DB.prepare('SELECT * FROM fin_counters').all<Counter>().then((r) => r.results)])
   const T = (p: { k: keyof Settings; label: string; area?: boolean; help?: string; type?: string }) => (
@@ -1010,11 +1105,12 @@ finance.get('/settings', async (c) => {
   )
   return c.html(
     <Page c={c} title="Finance settings" tab="/finance/settings">
+      <script defer src="/vendor/jsqr.js"></script>
       <form method="post" action="/finance/settings" class="stack fin-form">
         <div class="card fields">
           <h2>Your business</h2><p class="help">This is what clients see on every PDF.</p>
           <T k="business_name" label="Name" /><T k="address" label="Address" area />
-          <div class="grid2"><T k="email" label="Email" type="email" help="Replies to emailed invoices go here." /><T k="phone" label="Phone" type="tel" /></div>
+          <div class="grid2"><T k="email" label="Email" type="email" help="Replies to emailed invoices go here." /><T k="phone" label="Phone" type="tel" /><T k="website" label="Website" /><T k="tagline" label="Line at the foot of the page" /></div>
         </div>
         <div class="card fields">
           <h2>Bank details</h2><p class="help">Printed on invoices in that currency. Include the bank, account name and account number.</p>
@@ -1043,6 +1139,20 @@ finance.get('/settings', async (c) => {
         </div>
         <button class="btn" type="submit" style="align-self:flex-start">Save settings</button>
       </form>
+      <section class="card fin-form" style="margin-top:20px" id="qr">
+        <h2>BML QR code</h2>
+        <p class="help">Shown on rufiyaa invoices so local clients can scan and pay. In the BML app, open your PayMV QR and save or screenshot it.</p>
+        {s.pay_qr && s.pay_qr_bits ? (
+          <div class="fin-qr">
+            <QrPicture q={JSON.parse(s.pay_qr_bits)} />
+            <div class="stack tight"><p>Pays into <strong>{readPayQr(s.pay_qr)?.name}</strong></p><form method="post" action="/finance/settings/qr/remove"><button class="btn ghost small" type="submit">Remove it</button></form></div>
+          </div>
+        ) : null}
+        <form method="post" action="/finance/settings/qr" class="fields" data-qr-form>
+          <Drop id="qr_file" name="qr_file" title={s.pay_qr ? 'Use a different QR picture' : 'Add your QR picture'} help="Drop it here, paste it, or tap to choose." accept="image/png,image/jpeg,image/webp" qr />
+          <input type="hidden" name="payload" /><p class="small" data-qr-says role="status"></p>
+        </form>
+      </section>
     </Page>,
   )
 })
@@ -1051,7 +1161,7 @@ finance.post('/settings', async (c) => {
   const fail = (error: string) => go(c, '/settings', { error })
   const text = (k: string, max = 200) => str(f[k], max) ?? ''
   const v = {
-    business_name: text('business_name'), address: text('address', 500), email: text('email'), phone: text('phone'), tin: text('tin', 40),
+    business_name: text('business_name'), address: text('address', 500), email: text('email'), phone: text('phone'), tin: text('tin', 40), website: text('website'), tagline: text('tagline', 80),
     bank_mvr: text('bank_mvr', 800), bank_usd: text('bank_usd', 800), quote_terms: text('quote_terms', 3000), invoice_terms: text('invoice_terms', 3000),
   }
   if (!v.business_name) return fail('Your business name is required.')
@@ -1075,8 +1185,8 @@ finance.post('/settings', async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare(
       `UPDATE fin_settings SET business_name = ?, address = ?, email = ?, phone = ?, tin = ?, bank_mvr = ?, bank_usd = ?, quote_terms = ?, invoice_terms = ?,
-         gst_registered = ?, gst_bp = ?, quote_days = ?, invoice_days = ? WHERE id = 1`,
-    ).bind(v.business_name, v.address, v.email, v.phone, v.tin, v.bank_mvr, v.bank_usd, v.quote_terms, v.invoice_terms, registered, gst, Number(qd), Number(id)),
+         website = ?, tagline = ?, gst_registered = ?, gst_bp = ?, quote_days = ?, invoice_days = ? WHERE id = 1`,
+    ).bind(v.business_name, v.address, v.email, v.phone, v.tin, v.bank_mvr, v.bank_usd, v.quote_terms, v.invoice_terms, v.website, v.tagline, registered, gst, Number(qd), Number(id)),
     ...counters.map((x) => c.env.DB.prepare('UPDATE fin_counters SET prefix = ?, next = MAX(next, ?) WHERE kind = ?').bind(x.prefix, x.next, x.kind)),
     finEvent(c.env, null, c.get('user')!.name, 'changed the Finance settings'),
   ])
