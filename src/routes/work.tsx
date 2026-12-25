@@ -6,7 +6,7 @@ import { covers, getDeliverable, getTask, listDeliverables, logEvent } from '../
 import { newId } from '../crypto'
 import { Avatar, Layout, Title } from '../layout'
 import { Icon } from '../icons'
-import { Chip, Due, Person, StagePill, TYPE_ICON, TypeTile } from '../ui'
+import { Chip, Due, Edge, edgeTone, FinalsNote, Person, StagePill, TYPE_ICON, TypeTile } from '../ui'
 import { TakeButton, tellAssignee } from './tasks'
 import { notify } from '../notify'
 import { addDays, fmtDay, pick, str, today, TYPES, ymd } from '../util'
@@ -17,11 +17,13 @@ export const DeliverableRows = (props: { rows: Deliverable[]; user: User; showCl
   <ul class="list">
     {props.rows.map((d) => (
       <li>
+        <Edge tone={edgeTone(d)} />
         <div class="wk">
           <div class="lead">{props.art?.has(d.id) ? <span class="tile art"><img src={`/files/${props.art.get(d.id)}`} alt="" loading="lazy" /></span> : <TypeTile type={d.type} />}</div>
           <div class="main">
             <a class="title" href={`/d/${d.id}`}>{d.title}</a>
             <div class="small muted">{props.showClient ? `${d.client_name} · ${d.project_name}` : TYPES[d.type] ?? 'Other'}</div>
+            {isStudio(props.user) && <FinalsNote d={d} />}
           </div>
           <div class="meta">
             <span class="owner small soft">

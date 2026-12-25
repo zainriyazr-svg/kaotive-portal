@@ -229,12 +229,58 @@ details + details { border-top: 1px solid var(--line); margin-top: 6px !importan
 .media.many { grid-template-columns: 1fr 1fr; }
 .media.many > .wide { grid-column: 1 / -1; }
 .media figure { background: #0a0a0a; border-radius: 14px; overflow: hidden; outline: 1px solid rgb(255 255 255 / .1); outline-offset: -1px; }
-.media a, .media img, .media video { display: block; width: 100%; }
-.media img, .media video { max-height: 76vh; object-fit: contain; }
-.media.many img { aspect-ratio: 1; max-height: none; }
+/* The canvas hugs the picture exactly, so a pin at 40% sits at 40% of the picture on every screen. */
+.frame { display: grid; justify-items: center; }
+.canvas { position: relative; scroll-margin-top: 12px; max-width: 100%; width: fit-content; overflow: hidden; }
+.canvas img, .canvas video { display: block; width: auto; height: auto; max-width: 100%; max-height: 64vh; }
+.media.many { align-items: start; }
 .media audio { width: 100%; display: block; padding: 16px; }
 .media iframe { width: 100%; height: 70vh; border: 0; display: block; }
 .media figcaption { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+
+/* Pins, drawings and the comment box. Client comments are light and numbered, internal ones dark and lettered. */
+.can-mark .canvas { cursor: crosshair; } .can-mark[data-kind=video] .canvas { cursor: pointer; }
+.drawing .canvas { touch-action: none; cursor: crosshair !important; user-select: none; -webkit-user-select: none; }
+.drawing .pins { display: none; }
+.ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ink path { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; stroke: #ff4b3e; stroke-width: 4px; }
+.ink path.under { stroke: rgb(0 0 0 / .55); stroke-width: 7px; }
+.pin { flex: none; display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 5px; border: 2px solid #0f0f0f; border-radius: 99px; background: var(--ink); color: #0f0f0f; font: 600 13px/1 inherit; font-family: inherit; font-variant-numeric: tabular-nums; }
+.pin.internal { background: #37373c; color: var(--ink); border-color: var(--ink); }
+/* The square corner points at the spot. Near the top and right edges the pin stays inside the picture. */
+.canvas .pin { position: absolute; left: min(var(--x), 100% - 30px); top: max(var(--y), 30px); translate: 0 -100%; padding: 0 5px; border-radius: 99px 99px 99px 3px; cursor: pointer; box-shadow: 0 2px 8px rgb(0 0 0 / .5); }
+.canvas .pin::before { content: ''; position: absolute; inset: -9px; } /* easier to tap */
+.canvas .pin.on { outline: 3px solid #ff4b3e; outline-offset: 1px; z-index: 1; }
+.canvas .pin.no-spot { display: none; }
+.canvas .pin.new { background: #ff4b3e; border-color: #fff; pointer-events: none; }
+.player { display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: var(--surface); }
+.player .icon-btn { color: var(--ink); }
+.player .ic + .ic, .player.playing [data-play] .ic:first-child, [data-mute][aria-pressed=false] .ic:first-child { display: none; }
+.player.playing [data-play] .ic + .ic, [data-mute][aria-pressed=false] .ic + .ic { display: block; }
+.player .time { white-space: nowrap; color: var(--muted); padding-inline: 8px 2px; } .player .time b { color: var(--ink); font-weight: 500; }
+.scrub { position: relative; flex: 1; min-width: 0; padding-top: 26px; margin-top: -4px; }
+.scrub:not(:has(.dot-at)) { padding-top: 0; margin-top: 0; }
+.scrub input[type=range]:not([type=checkbox], [type=file], [type=hidden]) { appearance: none; display: block; width: 100%; height: 32px; min-height: 0; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; touch-action: none; }
+.scrub input::-webkit-slider-runnable-track { height: 6px; border-radius: 6px; background: linear-gradient(90deg, var(--ink) var(--p, 0%), rgb(255 255 255 / .2) 0); }
+.scrub input::-moz-range-track { height: 6px; border-radius: 6px; background: linear-gradient(90deg, var(--ink) var(--p, 0%), rgb(255 255 255 / .2) 0); }
+.scrub input::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: var(--ink); }
+.scrub input::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: var(--ink); }
+.dots-line { pointer-events: none; position: absolute; inset: 6px 9px auto; height: 22px; }
+.dot-at { pointer-events: auto; position: absolute; translate: -50% 0; min-width: 22px; height: 22px; padding: 0 4px; border: 0; border-radius: 99px; background: var(--ink); color: #0f0f0f; font: 600 12px/22px inherit; font-family: inherit; cursor: pointer; }
+.dot-at.internal { background: #37373c; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.dot-at::before { content: ''; position: absolute; inset: -8px -4px -2px; }
+.mark-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; background: var(--surface); } .mark-bar .muted { margin-left: 4px; }
+.mark-bar .btn { min-height: 44px; } .mark-bar b { font-weight: 600; }
+.composer { padding: 14px; background: var(--surface); } .composer > * + * { margin-top: 12px; } .composer > div:first-of-type { margin-top: 0; }
+.composer .switch { background: rgb(0 0 0 / .3); } .composer .switch button { display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 14px; border: 0; border-radius: 99px; background: none; color: var(--muted); font: 500 14px/1.2 inherit; font-family: inherit; cursor: pointer; }
+.composer .switch [aria-pressed=true] { background: var(--raised); color: var(--ink); }
+.composer textarea { min-height: 76px; }
+.composer [data-hint] { flex: 1; min-width: 12ch; }
+.media > .composer { display: none; }
+.peek { display: flex; align-items: flex-start; gap: 12px; padding: 12px 6px 12px 14px; background: var(--raised); } .peek > div { flex: 1; min-width: 0; padding-top: 3px; } .peek .icon-btn { margin-block: -6px; font-size: 22px; }
+.mark-link { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; margin-top: 6px; padding: 0 12px 0 4px; border-radius: 99px; background: rgb(255 255 255 / .09); text-decoration: none; font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.msg.on { background: rgb(255 255 255 / .06); border-radius: 14px; margin: -8px; padding: 8px; }
+figure:fullscreen { display: flex; flex-direction: column; border-radius: 0; } figure:fullscreen .frame { flex: 1; min-height: 0; align-items: center; } figure:fullscreen :is(img, video) { max-height: calc(100vh - 130px); } figure:fullscreen figcaption { display: none; }
 .caption { background: var(--surface); border-radius: 14px; padding: 16px 18px; }
 .files { list-style: none; padding: 0; }
 .files li { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); }
@@ -319,6 +365,13 @@ dialog .row .btn { flex: 1; }
 .load { display: flex; flex-direction: column; align-items: flex-end; white-space: nowrap; }
 .notice.undo { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 8px; overflow-wrap: anywhere; }
 .notice.undo .btn { white-space: nowrap; }
+
+.finals-note { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: var(--c); font-weight: 500; }
+
+/* The status edge: scan the list by colour. */
+.edge { position: absolute; inset: 0 auto 0 0; width: 24px; border-radius: inherit; border-start-end-radius: 0; border-end-end-radius: 0; background: linear-gradient(var(--c), var(--c)) no-repeat 0 / 4px 100%; pointer-events: none; } /* wider than the bar, so it follows the rounded corners */
+.edge.t-red { --c: #ff5a52; } /* stronger than the chip red, so a thin bar never passes for orange */
+.list > li:has(> .edge) + li::before { inset-inline-start: 4px; }
 
 /* ---------- Task page: tabs, views, filters, week ---------- */
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; margin: 28px auto 20px; border-bottom: 1px solid var(--line); }
@@ -418,6 +471,8 @@ legend { padding: 0; }
   .decide-card { background: none !important; box-shadow: none; padding: 0; } .decide-card > :not(.decide) { display: none; }
   .decide { position: fixed; inset: auto 0 0; z-index: 5; margin: 0; padding: 30px max(24px, calc(50vw - 300px)) calc(14px + env(safe-area-inset-bottom)); flex-direction: row-reverse; background: linear-gradient(transparent, var(--bg) 24px); } .decide .btn { flex: 1; }
   .portal main.deciding { padding-bottom: 130px; }
+  .studio .canvas { scroll-margin-top: 76px; }
+  .marking .decide, .marking .tabs { display: none; } /* the comment box gets the space */
   /* The sidebar becomes a top bar and a tab bar. */
   body.studio { padding: 0; --panel: var(--bg); }
   .side { position: sticky; inset: 0 0 auto; width: auto; padding: 10px 24px; flex-direction: row; align-items: center; justify-content: space-between; background: rgb(15 15 15 / .92); }
@@ -430,6 +485,10 @@ legend { padding: 0; }
   .tabs .tab-new { justify-self: center; display: grid; place-items: center; width: 50px; height: 50px; min-height: 0; border: 0; border-radius: 50%; background: var(--ink); color: #0f0f0f; cursor: pointer; }
 }
 @media (max-width: 760px) {
+  .canvas img, .canvas video { max-height: 76vh; }
+  /* On a phone the timeline gets the full width. */
+  .player { flex-wrap: wrap; padding-top: 8px; } .scrub { order: -1; flex: 0 0 100%; padding-inline: 6px; } .dots-line { inset-inline: 15px; } .player .time { margin-right: auto; }
+  .media.many { grid-template-columns: minmax(0, 1fr); }
   main { padding: 20px 16px 72px; }
   .studio main { padding: 14px 16px 120px; } .side { padding-inline: 16px; }
   .top-in { padding: 0 8px 0 16px; min-height: 64px; } .top .tag { display: none; }

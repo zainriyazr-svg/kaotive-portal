@@ -1,8 +1,9 @@
 import { Hono, type Context } from 'hono'
 import type { AppEnv, Deliverable } from '../types'
 import { sha256 } from '../crypto'
-import { clientBundle, getDeliverable, loadBundle, roundOf, type Bundle } from '../data'
+import { addComment, clientBundle, getDeliverable, loadBundle, roundOf, type Bundle } from '../data'
 import { Layout, Title } from '../layout'
+import { notify } from '../notify'
 import { serveFile } from '../storage'
 import { now } from '../util'
 import { ReviewView } from './client'
@@ -25,7 +26,7 @@ async function load(c: Context<AppEnv>): Promise<{ link: Link; d: Deliverable; b
     ? {
         versions: all.versions.filter((v) => v.id === link.version_id),
         files: all.files.filter((f) => f.version_id === link.version_id).map((f) => ({ ...f, released_at: null })),
-        comments: [],
+        comments: all.comments.filter((m) => m.version_id === link.version_id),
         decisions: all.decisions.filter((x) => x.version_id === link.version_id),
       }
     : { versions: [], files: all.files.filter((f) => f.released_at), comments: [], decisions: [] }
@@ -45,7 +46,7 @@ share.get('/:token', async (c) => {
   const path = `/r/${c.req.param('token')}`
   return c.html(
     <Layout title={x.d.title} brand="portal">
-      <ReviewView d={x.d} b={x.b} at={undefined} path={path} href={(f) => `${path}/files/${f.id}`} canDecide={x.link.kind === 'review'} canComment={false} linkRound={x.round} replaced={x.replaced}
+      <ReviewView d={x.d} b={x.b} at={undefined} path={path} href={(f) => `${path}/files/${f.id}`} canDecide={x.link.kind === 'review'} canComment={x.link.kind === 'review' && !x.replaced} linkRound={x.round} replaced={x.replaced}
         notice={{ error: c.req.query('error'), done: c.req.query('done') }} />
     </Layout>,
   )
@@ -56,6 +57,19 @@ share.post('/:token/decide', async (c) => {
   if (!x || x.link.kind !== 'review') return c.html(<Gone />, 404)
   const res = await decide(c, x.d, { name: x.link.recipient, userId: null, source: 'link' }, await c.req.parseBody(), x.link.version_id)
   return c.redirect(`/r/${c.req.param('token')}?${new URLSearchParams(res as Record<string, string>)}`)
+})
+
+share.post('/:token/comments', async (c) => {
+  const x = await load(c)
+  if (!x || x.link.kind !== 'review' || x.replaced) return c.html(<Gone />, 404)
+  const { d, link } = x
+  const res = await addComment(c.env, d, link.version_id, 'client', { id: null, name: link.recipient }, await c.req.parseBody())
+  if (!('error' in res) && !res.quiet) {
+    notify(c, d, ['studio', 'assignee'], {
+      subject: `New comment: ${d.title}`, line: `${link.recipient} commented on "${d.title}"${res.at}. Open it to see everything they marked.`, quote: res.body, button: 'Read and reply',
+    })
+  }
+  return c.redirect(`/r/${c.req.param('token')}?${new URLSearchParams('error' in res ? res : { done: 'comment' })}`)
 })
 
 share.get('/:token/files/:id', async (c) => {

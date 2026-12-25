@@ -2,6 +2,7 @@ import type { Child } from 'hono/jsx'
 import type { Comment, Decision, Deliverable, FileRow, Stage, Version } from './types'
 import { Icon, type IconName } from './icons'
 import { Avatar } from './layout'
+import { fmtAt, pinSpot } from './marks'
 import { previewKind } from './storage'
 import { addDays, fmtDay, fmtSize, fmtTime, STAGE_LABEL, STAGES, today } from './util'
 
@@ -40,6 +41,24 @@ export const StagePill = (props: { d: Pick<Deliverable, 'stage' | 'hold' | 'canc
   return <Chip {...STAGE_LOOK[d.stage]}>{STAGE_LABEL[d.stage]}</Chip>
 }
 
+/** Past its date and not finished. Approved work still needs its final files sent, so it counts too. */
+export const isLate = (d: Pick<Deliverable, 'due_on' | 'stage' | 'cancelled_at'>) =>
+  !!d.due_on && !d.cancelled_at && d.stage !== 'delivered' && d.due_on < today()
+
+/** The one colour that sums a task up. Late wins, then a hold, then its stage. */
+export const edgeTone = (d: Pick<Deliverable, 'due_on' | 'stage' | 'hold' | 'cancelled_at'>): Tone =>
+  d.cancelled_at ? 'grey' : isLate(d) || d.hold === 'blocked' ? 'red' : d.hold ? 'orange' : STAGE_LOOK[d.stage].tone
+
+/** What an approved task still needs. It's finished once the final files are sent. */
+export const FinalsNote = (props: { d: Pick<Deliverable, 'stage' | 'cancelled_at' | 'finals' | 'release_hold'> }) => {
+  const { d } = props
+  if (d.stage !== 'approved' || d.cancelled_at) return null
+  return <p class="finals-note small t-green"><Icon name={d.release_hold ? 'lock' : d.finals ? 'send' : 'upload'} size={15} />{d.release_hold ? 'Release pending' : d.finals ? 'Final files ready to send' : 'Final files needed'}</p>
+}
+
+/** The coloured left edge of a row or card, first inside its <li>. */
+export const Edge = (props: { tone: Tone }) => <span class={`edge t-${props.tone}`}></span>
+
 export const StageBar = (props: { stage: Stage }) => {
   const at = STAGES.findIndex((s) => s.id === props.stage)
   return (
@@ -69,9 +88,9 @@ const lateBy = (due: string, today: string) => {
 export const Due = (props: { d: Pick<Deliverable, 'due_on' | 'stage' | 'cancelled_at'> }) => {
   const { due_on, stage, cancelled_at } = props.d
   if (!due_on) return <span class="due muted small">No date</span>
-  const open = !cancelled_at && stage !== 'approved' && stage !== 'delivered'
+  const open = !cancelled_at && stage !== 'delivered'
   const t = today()
-  const late = open && due_on < t
+  const late = isLate(props.d)
   const soon = open && !late && due_on <= addDays(t, 2)
   return (
     <span title={fmtDay(due_on)} class={`due small nums ${late ? 'late' : soon ? 'soon' : 'muted'}`}>
@@ -80,35 +99,110 @@ export const Due = (props: { d: Pick<Deliverable, 'due_on' | 'stage' | 'cancelle
   )
 }
 
+/** What a comment box on the work needs. `visibility` lists who can be written to; clients and secure links leave it out. */
+export type Marking = { action: string; versionId: string; comments: Comment[]; labels: Map<string, string>; visibility?: ('internal' | 'client')[]; readOnly?: boolean }
+
+/** The pins on one file. app.js places the timeline dots and opens a pin when it is tapped. */
+const Pins = (props: { f: FileRow; marks: Marking }) => (
+  <div class="pins" data-live={`pins-${props.f.id}`}>
+    {props.marks.comments.filter((c) => c.file_id === props.f.id).map((c) => {
+      const at = pinSpot(c)
+      const label = props.marks.labels.get(c.id)
+      return (
+        <button type="button" class={`pin ${c.visibility} ${at ? '' : 'no-spot'}`} style={at ? `--x:${at.x / 10}%;--y:${at.y / 10}%` : undefined}
+          data-mark={c.id} data-at={c.at_ms ?? undefined} data-drawing={c.drawing ?? undefined} data-by={c.author_name} data-text={c.body}
+          aria-label={`Comment ${label} by ${c.author_name}${c.at_ms === null ? '' : ` at ${fmtAt(c.at_ms)}`}`}>{label}</button>
+      )
+    })}
+  </div>
+)
+
+const Player = () => (
+  <div class="player" hidden>
+    <button type="button" class="icon-btn" data-play aria-label="Play"><Icon name="play" /><Icon name="pause" /></button>
+    <div class="scrub"><div class="dots-line"></div><input type="range" min="0" max="1" step="any" value="0" aria-label="Move through the video" /></div>
+    <span class="time nums small"><b>0:00</b> / <span>0:00</span></span>
+    <button type="button" class="icon-btn" data-mute aria-label="Sound" aria-pressed="true"><Icon name="sound" /><Icon name="muted" /></button>
+    <button type="button" class="icon-btn" data-full aria-label="Full screen"><Icon name="full" /></button>
+  </div>
+)
+
 /** Files shown the way a client should see them. `href` decides which route serves them. */
-export const Media = (props: { files: FileRow[]; href: (f: FileRow) => string }) => {
-  const { files, href } = props
+export const Media = (props: { files: FileRow[]; href: (f: FileRow) => string; marks?: Marking }) => {
+  const { files, href, marks } = props
   if (files.length === 0) return null
   return (
     <div class={`media ${files.length > 1 ? 'many' : ''}`}>
       {files.map((f) => {
         const kind = previewKind(f.mime)
         const url = href(f)
+        const markable = marks && (kind === 'image' || kind === 'video')
         return (
-          <figure class={kind === 'image' ? '' : 'wide'}>
-            {kind === 'image' && <a href={url} target="_blank" rel="noopener"><img src={url} alt={f.name} loading="lazy" /></a>}
-            {kind === 'video' && <video src={url} controls playsinline preload="metadata"></video>}
+          <figure class={kind === 'image' ? '' : 'wide'} data-file={markable ? f.id : undefined} data-kind={kind}>
+            {(kind === 'image' || kind === 'video') && (
+              <div class="frame">
+                <div class="canvas">
+                  {kind === 'image' ? <img src={url} alt={f.name} /> : <video src={`${url}#t=0.001`} controls playsinline preload="metadata"></video>}
+                  <svg class="ink" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg>
+                  {markable && <Pins f={f} marks={marks} />}
+                </div>
+              </div>
+            )}
+            {kind === 'video' && <Player />}
             {kind === 'audio' && <audio src={url} controls preload="metadata"></audio>}
             {kind === 'pdf' && <iframe src={url} title={f.name} loading="lazy"></iframe>}
+            {markable && !marks.readOnly && (
+              <div class="mark-bar" hidden>
+                <button type="button" class="btn ghost small" data-tool="spot"><Icon name="pin" size={16} />{kind === 'video' ? <>Comment at <b class="nums" data-now>0:00</b></> : 'Comment'}</button>
+                <button type="button" class="btn ghost small" data-tool="draw"><Icon name="pencil" size={16} />Draw</button>
+                {kind === 'image' && <span class="small muted">or tap the picture</span>}
+              </div>
+            )}
             <figcaption>
               <span>{f.name}</span>
-              {kind === 'image' || kind === 'video' ? <span class="nums">{fmtSize(f.size)}</span> : <a href={url} target="_blank" rel="noopener">Open</a>}
+              <span class="nums">{fmtSize(f.size)} · <a href={url} target="_blank" rel="noopener">Open</a></span>
             </figcaption>
           </figure>
         )
       })}
+      {marks && !marks.readOnly && files.some((f) => ['image', 'video'].includes(previewKind(f.mime) ?? '')) && <Composer marks={marks} />}
     </div>
   )
 }
 
-export const VersionBody = (props: { v: Version; files: FileRow[]; href: (f: FileRow) => string }) => (
+/** One comment box, moved by app.js to whichever file is being marked. */
+const Composer = (props: { marks: Marking }) => (
+  <form class="composer" method="post" action={props.marks.action} hidden>
+    <input type="hidden" name="version_id" value={props.marks.versionId} />
+    {['file_id', 'at_ms', 'x', 'y', 'drawing'].map((n) => <input type="hidden" name={n} />)}
+    <div class="row between">
+      <div class="switch" role="group" aria-label="Mark with">
+        <button type="button" data-tool="spot"><Icon name="pin" size={16} />Spot</button>
+        <button type="button" data-tool="draw"><Icon name="pencil" size={16} />Draw</button>
+      </div>
+      <button type="button" class="btn quiet small" data-undo hidden><Icon name="undo" size={16} />Undo</button>
+      <span class="small muted" data-hint></span>
+    </div>
+    <label class="sr" for="mark-body">Your comment</label>
+    <textarea id="mark-body" name="body" maxlength={5000} placeholder="What should change here?"></textarea>
+    {props.marks.visibility && (
+      <fieldset class="picks"><legend class="sr">Who sees it</legend>
+        {props.marks.visibility.map((x, i) => (
+          <label class="pick"><input type="radio" name="visibility" value={x} checked={i === 0} /><Icon name={x === 'client' ? 'eye' : 'lock'} size={16} />{x === 'client' ? 'Client sees it' : 'Team only'}</label>
+        ))}
+      </fieldset>
+    )}
+    <p class="error" role="alert" hidden></p>
+    <div class="row">
+      <button class="btn" type="submit">Send comment</button>
+      <button class="btn quiet" type="button" data-cancel>Cancel</button>
+    </div>
+  </form>
+)
+
+export const VersionBody = (props: { v: Version; files: FileRow[]; href: (f: FileRow) => string; marks?: Marking }) => (
   <div class="stack">
-    <Media files={props.files} href={props.href} />
+    <Media files={props.files} href={props.href} marks={props.marks} />
     {props.v.link_url && (
       <a class="btn ghost" style="align-self:flex-start" href={props.v.link_url} target="_blank" rel="noopener noreferrer">Open the live link</a>
     )}
@@ -125,7 +219,9 @@ const DECISION_LOOK: Record<Decision['decision'], { tone: Tone; icon: IconName }
 }
 
 /** Comments and decisions in one timeline. */
-export const Thread = (props: { comments: Comment[]; decisions?: Decision[]; label: (versionId: string | null) => string; empty: string; internal?: boolean }) => {
+export const Thread = (props: { comments: Comment[]; decisions?: Decision[]; label: (versionId: string | null) => string; empty: string; internal?: boolean
+  /** For comments on a spot: the pin's label, and where to go to see it. */
+  labels?: Map<string, string>; markHref?: (c: Comment) => string }) => {
   const items = [
     ...props.comments.map((c) => ({ at: c.created_at, c, x: null })),
     ...(props.decisions ?? []).map((x) => ({ at: x.created_at, c: null, x })),
@@ -138,7 +234,12 @@ export const Thread = (props: { comments: Comment[]; decisions?: Decision[]; lab
           <li class="msg">
             <Avatar name={c.author_name} />
             <div><div class="by"><b>{c.author_name}</b><span class="muted">{props.label(c.version_id)} · {fmtTime(c.created_at)}</span></div>
-            <p class="body pre">{c.body}</p></div>
+            {c.file_id && props.markHref && (
+              <a class="mark-link" href={props.markHref(c)} data-goto={c.id}>
+                <span class={`pin ${c.visibility}`}>{props.labels?.get(c.id)}</span>{c.at_ms !== null ? `At ${fmtAt(c.at_ms)}` : c.drawing ? 'See the drawing' : 'See the spot'}
+              </a>
+            )}
+            {c.body && <p class="body pre">{c.body}</p>}</div>
           </li>
         ) : (
           <li class={`msg decision t-${DECISION_LOOK[x!.decision].tone}`}>

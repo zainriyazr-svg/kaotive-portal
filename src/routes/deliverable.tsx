@@ -1,13 +1,14 @@
 import { Hono, type Context } from 'hono'
-import type { AppEnv, Deliverable, FileRow, User, Version } from '../types'
+import type { AppEnv, Comment, Deliverable, FileRow, User, Version } from '../types'
 import { requireStudio, requireUser } from '../auth'
 import { canDeleteFile, canHelp, canSeeFile, canSeeTask, canView, canWork, isStudio } from '../access'
-import { getDeliverable, listTasks, loadBundle, logEvent, move, openDraft, roundOf, type Bundle } from '../data'
+import { addComment, clientHasCommented, getDeliverable, listTasks, loadBundle, logEvent, move, openDraft, roundOf, type Bundle } from '../data'
 import { newId, randomToken, sha256 } from '../crypto'
 import { Layout, Title } from '../layout'
 import { Icon } from '../icons'
-import { Chip, Due, HOLD_LABEL, Person, STAGE_LOOK, StageBar, StagePill, Thread, VersionBody } from '../ui'
+import { Chip, Due, HOLD_LABEL, Person, STAGE_LOOK, StageBar, StagePill, Thread, VersionBody, type Marking } from '../ui'
 import { notify } from '../notify'
+import { markLabels } from '../marks'
 import { previewKind } from '../storage'
 import { backTo, fmtSize, fmtTime, isHttpUrl, now, pick, str, today, TYPES, ymd } from '../util'
 import { isHeld } from '../finance/store'
@@ -42,8 +43,9 @@ const DONE: Record<string, string> = {
   submitted: 'Sent for internal review.',
   sent: 'Sent to the client.',
   back: 'Sent back for changes.',
-  recorded: 'Recorded.',
-  delivered: 'Delivered. The client can download the released files.',
+  recorded: 'Recorded. Next, send the final files.',
+  delivered: 'Final files sent. This task is complete.',
+  elsewhere: 'Marked as sent. This task is complete.',
   comment: 'Comment added.',
   task: 'Step saved.',
   removed: 'Step deleted.',
@@ -80,6 +82,11 @@ deliverables.get('/:id', async (c) => {
     const y = b.versions.find((q) => q.id === id)
     return y ? `v${y.number}` : 'Before v1'
   }
+  const labels = markLabels(b.comments)
+  const markHref = (m: Comment) => `/d/${d.id}?v=${b.versions.find((q) => q.id === m.version_id)?.number}#${m.id}`
+  const marks: Marking | undefined = v && !d.cancelled_at ? {
+    action: `/d/${d.id}/comments`, versionId: v.id, comments: b.comments, labels, visibility: studio && v.published_at ? ['internal', 'client'] : ['internal'],
+  } : undefined
   const drafting = work && (d.stage === 'todo' || d.stage === 'in_progress')
   const draft = latest && !latest.submitted_at ? latest : null
 
@@ -95,7 +102,7 @@ deliverables.get('/:id', async (c) => {
           <div class="row facts-row">
             <StagePill d={d} />
             <span class="small soft"><Person name={d.assignee_name ?? d.external_name} /></span>
-            <Due d={d} />
+            <Due d={user.role === 'freelancer' && d.stage === 'approved' ? { ...d, stage: 'delivered' } : d} />
             <span class="small muted">{TYPES[d.type]}</span>
           </div>
         </div>
@@ -124,7 +131,7 @@ deliverables.get('/:id', async (c) => {
                   {v.published_at && ` · sent to client ${fmtTime(v.published_at)} as round ${roundOf(b.versions, v.id)}`}
                 </p>
               )}
-              {v && (versionFiles.length > 0 || v.link_url || v.caption) ? <VersionBody v={v} files={versionFiles} href={fileUrl} /> : (
+              {v && (versionFiles.length > 0 || v.link_url || v.caption) ? <VersionBody v={v} files={versionFiles} href={fileUrl} marks={marks} /> : (
                 !drafting && <div class="empty"><p>Nothing uploaded yet.</p></div>
               )}
               {drafting && (!v || v.id === latest?.id) && <DraftEditor d={d} draft={draft} files={draft ? versionFiles : []} />}
@@ -135,7 +142,7 @@ deliverables.get('/:id', async (c) => {
             <section class="card">
               <div class="section-head"><h2>Internal notes</h2><Chip icon="lock">Team only</Chip></div>
               <div class="stack">
-                <Thread comments={b.comments.filter((m) => m.visibility === 'internal')} label={vLabel} empty="No notes yet. The client never sees this section." />
+                <div data-live="internal"><Thread comments={b.comments.filter((m) => m.visibility === 'internal')} label={vLabel} labels={labels} markHref={markHref} empty="No notes yet. The client never sees this section." /></div>
                 <CommentForm d={d} v={v} visibility="internal" label="Add an internal note" button="Add note" />
               </div>
             </section>
@@ -144,7 +151,7 @@ deliverables.get('/:id', async (c) => {
               <section class="card">
                 <div class="section-head"><h2>Client feedback</h2><Chip tone="yellow" icon="eye">Client can see this</Chip></div>
                 <div class="stack">
-                  <Thread comments={b.comments.filter((m) => m.visibility === 'client')} decisions={b.decisions} label={vLabel} internal={studio} empty="Nothing from the client yet." />
+                  <div data-live="client"><Thread comments={b.comments.filter((m) => m.visibility === 'client')} decisions={b.decisions} label={vLabel} labels={labels} markHref={markHref} internal={studio} empty="Nothing from the client yet." /></div>
                   {studio && b.versions.some((y) => y.published_at) && (
                     <details><summary>Write to the client</summary><div><CommentForm d={d} v={b.versions.find((y) => y.published_at)!} visibility="client" label="The client will see this and get an email" button="Send to client" /></div></details>
                   )}
@@ -155,12 +162,11 @@ deliverables.get('/:id', async (c) => {
 
           <aside class="stack">
             {studio && !d.cancelled_at && <NextStep d={d} held={held} owner={user.role === 'owner'} latest={latest} b={b} finals={finals} links={links} portal={c.env.PORTAL_URL} />}
-            {d.brief && <div class="card"><h3>Description</h3><p class="pre soft">{d.brief}</p></div>}
-
             {(d.stage === 'approved' || d.stage === 'delivered' || finals.length > 0) && (
-              <FileCard title="Final files" help="Clean exports for the client. They can only download them once you deliver." files={finals} d={d} canDelete={(f) => canDeleteFile(user, d, f, null)}
+              <FileCard title="Final files" help="Clean exports for the client. They can only download them once you send them." files={finals} d={d} canDelete={(f) => canDeleteFile(user, d, f, null)}
                 upload={studio && !d.cancelled_at ? 'final' : undefined} />
             )}
+            {d.brief && <div class="card"><h3>Description</h3><p class="pre soft">{d.brief}</p></div>}
             {user.role !== 'reviewer' && (
               <FileCard title="Team files" help="References, PSD, AI, footage. Never shown to the client." files={working} d={d} canDelete={(f) => canDeleteFile(user, d, f, null)}
                 upload={canHelp(user, d) ? 'working' : undefined} />
@@ -406,14 +412,24 @@ const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest
     return (
       <div class={`card next t-${STAGE_LOOK[d.stage].tone}`}>
         <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Next step</p>
-        <h3>Deliver the final files</h3>
-        <p class="small soft">{last?.decision === 'exempt' ? `Approval of v${v.number} was not required.` : `${last?.by_name ?? 'The client'} approved v${v.number}.`}</p>
+        <h3>{props.finals.length ? 'Send the final files' : 'Upload and send the final files'}</h3>
+        <p class="small soft">{last?.decision === 'exempt' ? `Approval of v${v.number} was not required.` : `${last?.by_name ?? 'The client'} approved v${v.number}.`} The task is complete once they're sent.</p>
         {props.held ? <Pending /> : <form method="post" action={`${url}/deliver`} class="fields">
           <Vid v={v} />
-          {own > 0 && <label class="check"><input type="checkbox" name="include_version" value="1" checked={props.finals.length === 0} /><span>Release the {own === 1 ? 'file' : `${own} files`} from v{v.number}</span></label>}
-          <p class="help">{props.finals.length ? `Everything in Final files (${props.finals.length}) is released too.` : 'Or add clean exports under Final files first.'}</p>
-          <button class="btn block" type="submit"><Icon name="delivered" />Deliver to client</button>
+          {own > 0 && <label class="check"><input type="checkbox" name="include_version" value="1" checked={props.finals.length === 0} /><span>Send the {own === 1 ? 'file' : `${own} files`} from v{v.number}</span></label>}
+          <p class="help">{props.finals.length ? `Everything in Final files below (${props.finals.length}) is sent too.` : own || v.link_url ? 'Add clean exports under Final files below, or send the approved version as it is.' : 'Add clean exports under Final files below first.'}</p>
+          <button class="btn block" type="submit"><Icon name="send" />Send final files</button>
         </form>}
+        {!props.held && (
+          <details>
+            <summary>Already sent another way</summary>
+            <form method="post" action={`${url}/deliver`} class="fields">
+              <Vid v={v} />
+              <div><label for="sent_on">Where did you send them</label><select id="sent_on" name="sent_on">{CHANNELS.map((x) => <option>{x}</option>)}</select></div>
+              <button class="btn ghost block" type="submit">Mark as sent</button>
+            </form>
+          </details>
+        )}
         <NewVersion />
       </div>
     )
@@ -421,9 +437,9 @@ const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest
   return (
     <div class="card next t-green">
       <p class="eyebrow"><Icon name="delivered" size={16} />Done</p>
-      <h3>Delivered{d.delivered_at ? ` ${fmtTime(d.delivered_at)}` : ''}</h3>
+      <h3>Final files sent{d.delivered_at ? ` ${fmtTime(d.delivered_at)}` : ''}</h3>
       {props.finals.some((f) => !f.released_at) && (props.held ? <Pending /> :
-        <form method="post" action={`${url}/deliver`}><Vid v={v} /><button class="btn block" type="submit">Release the new final files</button></form>
+        <form method="post" action={`${url}/deliver`}><Vid v={v} /><button class="btn block" type="submit">Send the new final files</button></form>
       )}
       <Links />
       <LinkForm kind="download" />
@@ -594,13 +610,18 @@ deliverables.post('/:id/deliver', requireStudio, async (c) => {
   if (await isHeld(c.env, d.project_id)) return go(c, d.id, { error: 'Release pending. Final files for this project can\'t be delivered yet.' })
   const f = await c.req.parseBody()
   const vid = str(f.version_id) ?? ''
+  // Sent outside the portal: the task is complete, but nothing new opens up for the client here.
+  if (f.sent_on !== undefined) {
+    const sent = await move(c.env, { id: d.id, versionId: vid, from: ['approved'], to: 'delivered', actor: user.name, action: `sent the final files (${pick(f.sent_on, CHANNELS, 'WhatsApp')})` })
+    return go(c, d.id, sent ? { done: 'elsewhere' } : { error: STALE })
+  }
   const includeVersion = f.include_version === '1'
   const n = await c.env.DB.prepare(
     `SELECT COUNT(*) AS n FROM files WHERE deliverable_id = ? AND status = 'ready' AND (category = 'final' ${includeVersion ? 'OR version_id = ?' : ''})`,
   ).bind(d.id, ...(includeVersion ? [vid] : [])).first<{ n: number }>()
   const link = await c.env.DB.prepare('SELECT link_url FROM versions WHERE id = ?').bind(vid).first<{ link_url: string | null }>()
-  if (!n?.n && !link?.link_url) return go(c, d.id, { error: 'Add final files, or tick the box to release the approved version.' })
-  const ok = await move(c.env, { id: d.id, versionId: vid, from: ['approved', 'delivered'], to: 'delivered', actor: user.name, action: 'delivered the final files', release: { includeVersion } })
+  if (!n?.n && !link?.link_url) return go(c, d.id, { error: 'Add final files, or tick the box to send the approved version.' })
+  const ok = await move(c.env, { id: d.id, versionId: vid, from: ['approved', 'delivered'], to: 'delivered', actor: user.name, action: 'sent the final files', release: { includeVersion } })
   if (!ok) return go(c, d.id, { error: STALE })
   notify(c, d, ['client'], { subject: `Delivered: ${d.title}`, line: `The final files for "${d.title}" are ready to download.`, button: 'Get the files' })
   return go(c, d.id, { done: 'delivered' })
@@ -623,7 +644,7 @@ export async function decide(
   const approve = f.decision === 'approved'
   if (!approve && f.decision !== 'changes') return { error: 'Choose approve or request changes.' }
   const note = str(f.note, 5000)
-  if (!approve && !note) return { error: 'Tell us what you would like changed.' }
+  if (!approve && !note && !(await clientHasCommented(c.env, vid))) return { error: 'Tell us what you would like changed.' }
   const ok = await move(c.env, {
     id: d.id, versionId: vid, from: ['client_review'], to: approve ? 'approved' : 'in_progress', actor: who.name, action: approve ? 'approved it' : 'asked for changes',
     decision: { decision: approve ? 'approved' : 'changes', source: who.source, by_user: who.userId, by_name: who.name, note },
@@ -631,7 +652,7 @@ export async function decide(
   if (!ok) return { error: 'This has already been answered or updated. Here is the latest.' }
   notify(c, d, ['studio', 'assignee'], {
     subject: approve ? `Approved: ${d.title}` : `Changes requested: ${d.title}`,
-    line: `${who.name} (${d.client_name}) ${approve ? 'approved' : 'asked for changes to'} "${d.title}".`, quote: note,
+    line: `${who.name} (${d.client_name}) ${approve ? 'approved' : 'asked for changes to'} "${d.title}".${approve ? ' Next, send the final files.' : ''}`, quote: note,
   })
   return { done: approve ? 'approved' : 'changes' }
 }
@@ -642,8 +663,6 @@ deliverables.post('/:id/comments', async (c) => {
   if (!x) return c.notFound()
   const { d, user } = x
   const f = await c.req.parseBody()
-  const body = str(f.body, 5000)
-  if (!body) return go(c, d.id, { error: 'Write something first.' })
   const isClient = user.role === 'client'
   // Clients always write to the client thread. Only owner and team may write there from our side.
   const visibility = isClient ? 'client' : pick(f.visibility, ['internal', 'client'], 'internal')
@@ -651,11 +670,13 @@ deliverables.post('/:id/comments', async (c) => {
   const v = await c.env.DB.prepare(`SELECT id FROM versions WHERE id = ? AND deliverable_id = ? ${visibility === 'client' ? 'AND published_at IS NOT NULL' : ''}`)
     .bind(str(f.version_id) ?? '', d.id).first<{ id: string }>()
   if (visibility === 'client' && !v) return go(c, d.id, { error: 'There is nothing published to comment on yet.' })
-  await c.env.DB.prepare('INSERT INTO comments (id, deliverable_id, version_id, visibility, author_id, author_name, body) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(newId('m'), d.id, v?.id ?? null, visibility, user.id, user.name, body).run()
-  notify(c, d, isClient ? ['studio', 'assignee'] : visibility === 'client' ? ['client'] : ['studio', 'assignee'], {
-    subject: `New comment: ${d.title}`, line: `${user.name} commented on "${d.title}".`, quote: body, button: 'Read and reply',
-  })
+  const res = await addComment(c.env, d, v?.id ?? null, visibility, user, f)
+  if ('error' in res) return go(c, d.id, res)
+  if (!res.quiet) {
+    notify(c, d, isClient ? ['studio', 'assignee'] : visibility === 'client' ? ['client'] : ['studio', 'assignee'], {
+      subject: `New comment: ${d.title}`, line: `${user.name} commented on "${d.title}"${res.at}. Open it to see everything they marked.`, quote: res.body, button: 'Read and reply',
+    })
+  }
   return go(c, d.id, { done: 'comment' })
 })
 

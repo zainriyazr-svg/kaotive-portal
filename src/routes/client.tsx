@@ -3,17 +3,21 @@ import type { AppEnv, Deliverable, FileRow, User } from '../types'
 import { clientBundle, listDeliverables, roundOf, type Bundle } from '../data'
 import { Layout, Title } from '../layout'
 import { Icon, type IconName } from '../icons'
-import { Chip, Media, STAGE_LOOK, Thread, TypeTile, type Tone } from '../ui'
+import { Chip, Edge, Media, STAGE_LOOK, Thread, TypeTile, type Tone } from '../ui'
+import { markLabels } from '../marks'
 import { previewKind } from '../storage'
 import { fmtSize, TYPES } from '../util'
 
 // Clients see three simple states. Internal stages, team dates and names stay on our side.
+const clientLook = ({ stage, released }: Deliverable): { tone: Tone; icon: IconName; label: string } => {
+  if (stage === 'client_review') return { tone: 'yellow', icon: 'eye', label: 'Ready for you' }
+  if (stage === 'approved') return { ...STAGE_LOOK.approved, label: 'Approved' }
+  if (stage === 'delivered') return { ...STAGE_LOOK.delivered, label: released ? 'Files ready' : 'Delivered' }
+  return { ...STAGE_LOOK.in_progress, label: 'In progress' }
+}
 const ClientPill = (props: { d: Deliverable }) => {
-  const { stage } = props.d
-  if (stage === 'client_review') return <Chip tone="yellow" icon="eye">Ready for you</Chip>
-  if (stage === 'approved') return <Chip {...STAGE_LOOK.approved}>Approved</Chip>
-  if (stage === 'delivered') return <Chip {...STAGE_LOOK.delivered}>Files ready</Chip>
-  return <Chip {...STAGE_LOOK.in_progress}>In progress</Chip>
+  const { label, ...look } = clientLook(props.d)
+  return <Chip {...look}>{label}</Chip>
 }
 
 // ---------- Home ----------
@@ -104,6 +108,7 @@ const Rows = (props: { title: string; tone: Tone; icon: IconName; rows: Delivera
     <ul class="list">
       {props.rows.map((d) => (
         <li>
+          <Edge tone={clientLook(d).tone} />
           <div class="wk simple">
             <div class="lead">{previewKind(props.thumbs.get(d.id)?.mime ?? '') === 'image' ? <span class="tile art"><img src={`/files/${props.thumbs.get(d.id)!.id}`} alt="" loading="lazy" /></span> : <TypeTile type={d.type} />}</div>
             <div class="main"><a class="title" href={`/d/${d.id}`}>{d.title}</a><div class="small muted">{TYPES[d.type]} · {d.project_name}</div></div>
@@ -136,6 +141,8 @@ export const ReviewView = (props: {
     const n = id ? (props.linkRound ?? roundOf(b.versions, id)) : 0
     return n ? `Round ${n}` : ''
   }
+  const labels = markLabels(b.comments)
+  const said = !!v && b.comments.some((m) => m.version_id === v.id && m.by_client)
   const released = b.files.filter((f) => f.released_at)
   const shown = b.files.filter((f) => v && f.version_id === v.id)
   const deciding = props.canDecide && latest && d.stage === 'client_review' && v.id === d.current_version_id
@@ -169,7 +176,7 @@ export const ReviewView = (props: {
                   </nav>
                 )}
               </div>
-              {shown.length > 0 ? <Media files={shown} href={props.href} /> : !v.link_url && v.caption && <div class="card words"><p class="pre">{v.caption}</p></div>}
+              {shown.length > 0 ? <Media files={shown} href={props.href} marks={{ action: `${path}/comments`, versionId: v.id, comments: b.comments, labels, readOnly: !props.canComment }} /> : !v.link_url && v.caption && <div class="card words"><p class="pre">{v.caption}</p></div>}
               {v.link_url && <a class="btn ghost" href={v.link_url} target="_blank" rel="noopener noreferrer"><Icon name="go" />Open the live link</a>}
             </section>
           )}
@@ -200,11 +207,14 @@ export const ReviewView = (props: {
             {v && (props.canComment || b.decisions.length > 0) && (
               <section class="card">
                 <h2>Feedback</h2>
-                <Thread comments={b.comments} decisions={b.decisions} label={round} empty="No comments yet." />
+                <div data-live="client" data-said={said ? '1' : undefined}>
+                  <Thread comments={b.comments} decisions={b.decisions} label={round} labels={labels} empty="No comments yet."
+                    markHref={(m) => `${path}${props.linkRound || !m.version_id ? '' : `?round=${roundOf(b.versions, m.version_id)}`}#${m.id}`} />
+                </div>
                 {props.canComment && (
                   <form method="post" action={`${path}/comments`} class="fields">
                     <input type="hidden" name="version_id" value={v.id} />
-                    <div><label for="body">Add a comment</label><textarea id="body" name="body" required maxlength={5000}></textarea><p class="help">A comment doesn't approve or reject anything.</p></div>
+                    <div><label for="body">Add a general comment</label><textarea id="body" name="body" required maxlength={5000}></textarea><p class="help">A comment doesn't approve or reject anything.</p></div>
                     <button class="btn ghost" type="submit">Send comment</button>
                   </form>
                 )}
@@ -228,7 +238,7 @@ export const ReviewView = (props: {
           <form method="post" action={`${path}/decide`}>
             <input type="hidden" name="version_id" value={v.id} /><input type="hidden" name="decision" value="changes" />
             <h2 id="hc">What should we change?</h2>
-            <div><label for="note_c">Be as specific as you like</label><textarea id="note_c" name="note" required maxlength={5000} placeholder="Make the price bigger, and use the photo of the terrace"></textarea></div>
+            <div><p class="soft" style="margin-bottom:16px" data-if-said hidden={!said}>We'll go through every comment you left on the work.</p><label for="note_c">Be as specific as you like<span data-if-said hidden={!said}> (optional)</span></label><textarea id="note_c" name="note" required={!said} maxlength={5000} placeholder="Make the price bigger, and use the photo of the terrace"></textarea></div>
             <div class="row"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn" type="submit">Send changes</button></div>
           </form>
         </dialog>

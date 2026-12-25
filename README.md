@@ -44,15 +44,20 @@ Colour means status and nothing else. Use `Chip` from `src/ui.tsx` with one of i
 | Orange | On hold, or due soon |
 | Red | Blocked or late |
 
+Every task row and card starts with `Edge`, a 4px bar in the colour from `edgeTone()`: late is red, then a hold, then the stage. Clients see the edge in their own simple statuses, never that something is late.
+
 People, clients and work types stay neutral. The dashboard tiles only light up when there is something in them.
 
 ## How work moves
 
 Client > project (or retainer cycle) > deliverable > versions. A deliverable goes To do, In progress, Internal review, Client review, Approved, Delivered.
 
+Approval doesn't finish a task. It stays open, and can go overdue, until the final files are sent. Sending them from the portal lets the client download them. "Already sent another way" only records where they went. A freelancer's part ends at approval, because only the studio sends final files.
+
 - A version is locked once submitted. Any change means a new version, which needs a fresh approval.
 - Every stage change goes through `move()` in `src/data.ts`. It only applies if the deliverable is still on the version the person was looking at, so a stale page can't approve the wrong thing.
 - Permission rules are all in `src/access.ts`. `clientBundle()` in `src/data.ts` removes everything internal before a client page is built.
+- Comments can point at a spot, a moment in a video or a drawing. `src/marks.ts` checks what is sent and numbers the pins (1, 2, 3 for the client, A, B, C for internal notes). `public/marks.js` runs the video timeline, pins and drawing. Positions are stored from 0 to 1000 across and down, so they fit any screen.
 - File storage is only touched in `src/storage.ts`, so files can move to another provider later.
 
 ## Finance (owner only)

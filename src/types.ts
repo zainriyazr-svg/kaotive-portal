@@ -53,6 +53,11 @@ export type Deliverable = {
   review_required: number
   assignee_name: string | null
   sent_at: number | null
+  /** 1 while the owner holds this project's final files. */
+  release_hold: number
+  /** Final files uploaded, and files of any kind the client can download. */
+  finals: number
+  released: number
   tasks_total: number
   tasks_done: number
   /** Comma-separated ids of everyone with a task on this deliverable. */
@@ -116,6 +121,14 @@ export type Comment = {
   author_name: string
   body: string
   created_at: number
+  // Set when the comment points at something on a file. See src/marks.ts.
+  file_id: string | null
+  at_ms: number | null
+  x: number | null
+  y: number | null
+  drawing: string | null
+  /** 1 when the client wrote it, 0 when we did. */
+  by_client: number
 }
 
 export type Decision = {
