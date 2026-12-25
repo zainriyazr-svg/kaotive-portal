@@ -14,7 +14,7 @@ import { backTo, fmtSize, fmtTime, isHttpUrl, now, pick, str, today, TYPES, ymd 
 import { isHeld } from '../finance/store'
 import { alone, readProject } from './projects'
 import { assigneeOptions, DetailFields, readDetails } from './work'
-import { TaskSection } from './tasks'
+import { StepSection } from './tasks'
 import { clientDeliverablePage } from './client'
 
 const CHANNELS = ['WhatsApp', 'Telegram', 'Phone call', 'Email', 'In person'] as const
@@ -48,8 +48,6 @@ const DONE: Record<string, string> = {
   delivered: 'Final files sent. This task is complete.',
   elsewhere: 'Marked as sent. This task is complete.',
   comment: 'Comment added.',
-  task: 'Step saved.',
-  removed: 'Step deleted.',
 }
 
 deliverables.get('/:id', async (c) => {
@@ -142,8 +140,6 @@ deliverables.get('/:id', async (c) => {
               {drafting && (!v || v.id === latest?.id) && <DraftEditor d={d} draft={draft} files={draft ? versionFiles : []} />}
             </section>
 
-            {(tasks.length > 0 || (studio && !d.cancelled_at)) && <TaskSection d={d} tasks={tasks} people={people} user={user} />}
-
             <section class="card">
               <div class="section-head"><h2>Internal notes</h2><Chip icon="lock">Team only</Chip></div>
               <div class="stack">
@@ -167,6 +163,7 @@ deliverables.get('/:id', async (c) => {
 
           <aside class="stack">
             {studio && !d.cancelled_at && <NextStep d={d} held={held} owner={user.role === 'owner'} latest={latest} b={b} finals={finals} links={links} portal={c.env.PORTAL_URL} />}
+            <StepSection d={d} steps={tasks} people={people} user={user} />
             {(d.stage === 'approved' || d.stage === 'delivered' || finals.length > 0) && (
               <FileCard title="Final files" help="Clean exports for the client. They can only download them once you send them." files={finals} d={d} canDelete={(f) => canDeleteFile(user, d, f, null)}
                 upload={studio && !d.cancelled_at ? 'final' : undefined} />
@@ -378,7 +375,7 @@ const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest
     const asked = b.decisions.at(-1)
     return (
       <div class={`card next t-${STAGE_LOOK[d.stage].tone}`}>
-        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Next step</p>
+        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Up next</p>
         <h3>{asked?.decision === 'changes' && asked.version_id === v?.id ? `${asked.by_name} asked for changes` : v && !isLocked ? 'Finish the draft and submit it' : 'Upload a version'}</h3>
         {!d.assignee_id && !d.external_name && <form method="post" action={`${url}/take`}><button class="btn block" type="submit"><Icon name="take" />Take it</button></form>}
       </div>
@@ -388,7 +385,7 @@ const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest
   if (d.stage === 'internal_review') {
     return (
       <div class={`card next t-${STAGE_LOOK[d.stage].tone}`}>
-        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Next step</p>
+        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Up next</p>
         <h3>Check v{v.number}, then send it to {d.client_name}</h3>
         <form method="post" action={`${url}/send`}><Vid v={v} /><button class="btn block" type="submit"><Icon name="send" />Send v{v.number} to client</button></form>
         <details>
@@ -425,7 +422,7 @@ const NextStep = (props: { d: Deliverable; held: boolean; owner: boolean; latest
     const own = b.files.filter((f) => f.version_id === v.id).length
     return (
       <div class={`card next t-${STAGE_LOOK[d.stage].tone}`}>
-        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Next step</p>
+        <p class="eyebrow"><Icon name={STAGE_LOOK[d.stage].icon} size={16} />Up next</p>
         <h3>{props.finals.length ? 'Send the final files' : 'Upload and send the final files'}</h3>
         <p class="small soft">{last?.decision === 'exempt' ? `Approval of v${v.number} was not required.` : `${last?.by_name ?? 'The client'} approved v${v.number}.`} The task is complete once they're sent.</p>
         {props.held ? <Pending /> : <form method="post" action={`${url}/deliver`} class="fields">

@@ -231,6 +231,16 @@ for (const box of document.querySelectorAll('[data-filter]')) {
   })
 }
 
+// ---------- Steps: Enter adds one, and a pasted list adds them all ----------
+for (const box of document.querySelectorAll('[data-enter]')) {
+  const send = () => { if (box.value.trim()) box.form.requestSubmit() }
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send() } })
+  box.addEventListener('input', () => { if (box.value.trim().includes('\n')) send() })
+  // Back from adding one, so the next can be typed straight away.
+  if (new URLSearchParams(location.search).get('done') === 'task') box.focus({ preventScroll: true })
+}
+for (const d of document.querySelectorAll('.steps-none')) d.addEventListener('toggle', () => { if (d.open) d.querySelector('textarea').focus() })
+
 // ---------- Dialogs, copy, double-click protection ----------
 document.addEventListener('click', async (e) => {
   const open = e.target.closest('[data-open]')

@@ -4,11 +4,11 @@ import { canTickTask, isStudio } from '../access'
 import { covers, getTask, listDeliverables } from '../data'
 import { Avatar, Layout, Title } from '../layout'
 import { Icon, type IconName } from '../icons'
-import { Due, Edge, edgeTone, FinalsNote, HoldChip, isLate, Person, STAGE_LOOK, StagePill, TypeTile, type Tone } from '../ui'
+import { Due, Edge, edgeTone, FinalsNote, HoldChip, isLate, Person, STAGE_LOOK, StagePill, StepCount, TypeTile, type Tone } from '../ui'
 import { addDays, fmtDay, now, STAGES, today, TYPES } from '../util'
-import { openTasks, TakeButton, TickButton } from './tasks'
+import { openTasks, TakeButton, TaskDue, TickButton } from './tasks'
 
-/** A deliverable, a step or a studio task, in the one shape these lists need. */
+/** A deliverable or a studio task, in the one shape these lists need. Steps stay inside their deliverable. */
 type Item = {
   href: string
   title: string
@@ -23,20 +23,32 @@ type Item = {
   cover?: string              // file id of the newest artwork
   d?: Deliverable
   t?: Task
+  /** The open steps in it, soonest first. */
+  steps?: Task[]
+  /** One of them worth showing: given to the person looking, or due. */
+  step?: Task
+  /** The person looking only has a step in it. */
+  helping?: boolean
 }
 
 const join = (...parts: (string | null | false)[]) => parts.filter(Boolean).join(' · ')
 const keyOf = (x: { assignee_id: string | null; external_name: string | null }) => x.assignee_id ?? (x.external_name ? `x:${x.external_name}` : null)
 
 /** Freelancers aren't told which project their work belongs to. */
-const fromDeliverable = (d: Deliverable, cover?: string, freelancer?: boolean): Item => ({
-  settled: freelancer && d.stage === 'approved',
-  href: `/d/${d.id}`, title: d.title, who: d.assignee_name ?? d.external_name, key: keyOf(d), client: d.client_name, due_on: d.due_on, stage: d.stage, hold: d.hold, cover, d,
-  sub: join(d.client_name, freelancer ? TYPES[d.type] ?? 'Other' : d.project_name),
-})
+const fromDeliverable = (d: Deliverable, user: User, steps: Task[], cover?: string): Item => {
+  const freelancer = user.role === 'freelancer'
+  // Steps with no name on them belong to whoever has the task.
+  const own = d.assignee_id === user.id ? undefined : steps.find((t) => t.assignee_id === user.id)
+  return {
+    steps, step: own ?? steps.find((t) => t.due_on && t.due_on <= today()), helping: !!own,
+    settled: freelancer && d.stage === 'approved' && !own,
+    href: `/d/${d.id}`, title: d.title, who: d.assignee_name ?? d.external_name, key: keyOf(d), client: d.client_name, due_on: d.due_on, stage: d.stage, hold: d.hold, cover, d,
+    sub: join(d.client_name, freelancer ? TYPES[d.type] ?? 'Other' : d.project_name),
+  }
+}
 const fromTask = (t: Task): Item => ({
   href: `/t/${t.id}`, title: t.title, who: t.assignee_name ?? t.external_name, key: keyOf(t), client: t.client_name, due_on: t.due_on, stage: 'todo', hold: t.hold, t,
-  sub: t.deliverable_id ? join(t.client_name, `Step in ${t.deliverable_title}`) : 'Studio',
+  sub: 'Studio',
 })
 
 // ---------- What counts as what ----------
@@ -47,8 +59,12 @@ const making = (i: Item) => i.stage === 'todo' || i.stage === 'in_progress'
 /** Approved, so the studio owes the client its final files. */
 const owesFiles = (i: Item) => i.stage === 'approved' && !i.settled
 const dated = (i: Item) => ({ due_on: i.due_on, stage: i.settled ? 'delivered' as const : i.stage, hold: i.hold, cancelled_at: null })
-const late = (i: Item) => isLate(dated(i))
-const dueToday = (i: Item) => open(i) && i.due_on === today()
+/** A step's own date counts too, so a late step shows its task as late. */
+const stepDue = (i: Item, is: (due: string) => boolean) => open(i) && !!i.steps?.some((t) => t.due_on && is(t.due_on))
+const late = (i: Item) => isLate(dated(i)) || stepDue(i, (due) => due < today())
+const dueToday = (i: Item) => open(i) && (i.due_on === today() || stepDue(i, (due) => due === today()))
+/** Has the task, or a step in it. */
+const has = (i: Item, key: string) => i.key === key || !!i.steps?.some((t) => keyOf(t) === key)
 const free = (i: Item) => making(i) && !i.key
 
 type View = { id: string; label: string; match: (i: Item) => boolean; tile?: { tone: Tone; icon: IconName } }
@@ -74,7 +90,18 @@ const Cover = (props: { i: Item }) => props.i.cover
   : <TypeTile type={props.i.d!.type} />
 
 /** Status by colour, so a long list can be scanned without reading the rows. */
-const Mark = (props: { i: Item }) => <Edge tone={edgeTone(dated(props.i))} />
+const Mark = (props: { i: Item }) => <Edge tone={late(props.i) ? 'red' : edgeTone(dated(props.i))} />
+
+/** Shown only when it matters: the step is yours, or it is due. */
+const StepNote = (props: { i: Item; user: User; back: string }) => {
+  const { i: { step, helping }, user, back } = props
+  return !step ? null : (
+    <div class="step-note small">
+      {canTickTask(user, step) && <TickButton t={step} back={back} />}
+      <span class="what"><span>{helping ? 'Your step: ' : 'Step: '}{step.title}</span>{step.due_on && <TaskDue t={step} />}</span>
+    </div>
+  )
+}
 
 const Row = (props: RowOptions & { i: Item }) => {
   const { i, user, back } = props
@@ -84,7 +111,8 @@ const Row = (props: RowOptions & { i: Item }) => {
       <Mark i={i} />
       <div class={`wk ${props.hideWho ? 'mine' : ''}`}>
         <div class="lead">{i.d ? <Cover i={i} /> : canTickTask(user, i.t!) ? <TickButton t={i.t!} back={back} /> : <span class="tick still"><Icon name="check" size={16} /></span>}</div>
-        <div class="main"><a class="title" href={i.href}>{i.title}</a><div class="small muted">{i.sub}</div>{i.d && isStudio(user) && <FinalsNote d={i.d} />}</div>
+        <div class="main"><a class="title" href={i.href}>{i.title}</a><div class="small muted">{i.sub} {i.d && user.role !== 'freelancer' && <StepCount d={i.d} />}</div>{i.d && isStudio(user) && <FinalsNote d={i.d} />}
+          <StepNote i={i} user={user} back={back} /></div>
         <div class="meta">
           {!props.hideWho && <span class="owner small soft"><Person name={i.who} /></span>}
           <span class="when"><Due d={dated(i)} /></span>
@@ -103,8 +131,8 @@ const Group = (props: RowOptions & { title: string; tone?: Tone; icon: IconName;
 )
 
 /** One group per stage, in the order work moves. */
-const Stages = (props: RowOptions & { items: Item[]; only?: Stage[] }) => (
-  <>{COLUMNS.filter((s) => !props.only || props.only.includes(s.id)).map((s) => (
+const Stages = (props: RowOptions & { items: Item[] }) => (
+  <>{COLUMNS.map((s) => (
     <Group {...props} title={s.label} {...STAGE_LOOK[s.id]} items={props.items.filter((i) => i.stage === s.id)} />
   ))}</>
 )
@@ -121,6 +149,7 @@ const Card = (props: RowOptions & { i: Item }) => {
         <a class="title" href={i.href}>{i.title}</a>
         <p class="small muted">{i.sub}</p>
         {i.d && isStudio(user) && <FinalsNote d={i.d} />}
+        <StepNote i={i} user={user} back={back} />
       </div>
       {i.d && i.d.tasks_total > 0 && (
         <div class="tasks small muted nums">
@@ -159,12 +188,17 @@ const Board = (props: RowOptions & { items: Item[] }) => (
 )
 
 // ---------- Side cards ----------
+/** Everyone with something in it: whoever has the task, then whoever has a step. */
+const holdersOf = (i: Item): [string, string][] =>
+  [[i.key, i.who] as const, ...(i.steps ?? []).map((t) => [keyOf(t), t.assignee_name ?? t.external_name] as const)]
+    .flatMap(([key, name]) => key ? [[key, name ?? 'Someone']] : [])
+
 const WhoHasWhat = (props: { items: Item[]; people: { id: string; name: string }[]; user: User }) => {
   const names = new Map(props.people.map((p) => [p.id, p.name]))
   // Freelancers, and anyone who still holds work after losing access, appear only while they have some.
-  for (const i of props.items) if (i.key && !names.has(i.key)) names.set(i.key, i.who ?? 'Someone')
+  for (const x of props.items.flatMap(holdersOf)) if (!names.has(x[0])) names.set(...x)
   const rows = [...names].map(([key, name]) => {
-    const all = props.items.filter((i) => i.key === key && (making(i) || (owesFiles(i) && props.people.some((p) => p.id === key))))
+    const all = props.items.filter((i) => (i.key === key && (making(i) || (owesFiles(i) && props.people.some((p) => p.id === key)))) || (open(i) && i.key !== key && has(i, key)))
     return { key, name, all, late: all.filter(late).length, next: all.filter((i) => !i.hold).sort(byDue)[0] }
   }).filter((r) => r.all.length > 0 || props.people.some((p) => p.id === r.key))
   return (
@@ -203,12 +237,13 @@ const WaitingOnClients = (props: { items: Item[] }) => props.items.length === 0 
   </section>
 )
 
+const dueOn = (i: Item, day: string) => day === today() ? dueToday(i) : open(i) && i.due_on === day
 /** The next seven days. Each dot is one thing due, in the colour of its stage. */
 const Week = (props: { items: Item[]; on?: string; link: (day: string | null) => string }) => (
   <nav class="week" aria-label="Due in the next 7 days">
     {[0, 1, 2, 3, 4, 5, 6].map((n) => {
       const day = addDays(today(), n)
-      const due = props.items.filter((i) => open(i) && i.due_on === day)
+      const due = props.items.filter((i) => dueOn(i, day))
       const at = new Date(`${day}T00:00:00Z`)
       const part = (o: Intl.DateTimeFormatOptions) => at.toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' })
       const on = props.on === day
@@ -231,17 +266,20 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
   const studio = isStudio(user)
   const freelancer = user.role === 'freelancer'
   const [ds, ts, people, ticked, art] = await Promise.all([
-    listDeliverables(env, `d.cancelled_at IS NULL AND d.stage != 'delivered' ${freelancer ? 'AND d.assignee_id = ?' : ''}`, freelancer ? [user.id] : []),
+    listDeliverables(env, `d.cancelled_at IS NULL AND d.stage != 'delivered' ${freelancer
+      ? 'AND (d.assignee_id = ?1 OR EXISTS (SELECT 1 FROM tasks t WHERE t.deliverable_id = d.id AND t.assignee_id = ?1 AND t.done_at IS NULL))' : ''}`, freelancer ? [user.id] : []),
     openTasks(env, user),
     env.DB.prepare("SELECT id, name FROM users WHERE active = 1 AND role IN ('owner','team') ORDER BY name").all<{ id: string; name: string }>().then((r) => r.results),
     q.ticked ? getTask(env, q.ticked) : null,
     covers(env, freelancer ? user.id : undefined),
   ])
-  const all = [...ds.map((d) => fromDeliverable(d, art.get(d.id), freelancer)), ...ts.map(fromTask)].sort(byDue)
-  const mine = all.filter((i) => i.key === user.id)
+  // Steps never get a row of their own. The task they belong to shows up for whoever has one.
+  const inside = (id: string | null) => ts.filter((t) => t.deliverable_id === id)
+  const all = [...ds.map((d) => fromDeliverable(d, user, inside(d.id), art.get(d.id))), ...inside(null).map(fromTask)].sort(byDue)
+  const mine = all.filter((i) => i.key === user.id || i.helping)
 
   // Filters only make sense on the full list, so asking for one opens it. Reviewers have no work of their own.
-  const holders = [...new Map([...people.map((p) => [p.id, p.name] as const), ...all.filter((i) => i.key).map((i) => [i.key!, i.who ?? 'Someone'] as const)])].sort((a, b) => a[1].localeCompare(b[1]))
+  const holders = [...new Map([...people.map((p) => [p.id, p.name] as const), ...all.flatMap(holdersOf)])].sort((a, b) => a[1].localeCompare(b[1]))
   const clients = [...new Set(all.map((i) => i.client).filter((x) => x !== null))].sort()
   const view = freelancer ? undefined : VIEWS.find((v) => v.id === q.view)
   const who = freelancer ? undefined : holders.find(([k]) => k === q.who)
@@ -260,12 +298,12 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
   const layout = { as: here.as }
   const row = { user, back: link() }
   const pool = everyone ? all : mine
-  const inFilters = pool.filter((i) => (!view || view.match(i)) && (!who || i.key === who[0]) && (!client || i.client === client))
-  const shown = day ? inFilters.filter((i) => open(i) && i.due_on === day) : inFilters
+  const inFilters = pool.filter((i) => (!view || view.match(i)) && (!who || has(i, who[0])) && (!client || i.client === client))
+  const shown = day ? inFilters.filter((i) => dueOn(i, day)) : inFilters
   const filtered = !!(view || who || client || day)
   const focused = freelancer || !!(view || who || client) // one question asked, so only its answer on the page
 
-  const todo = mine.filter((i) => making(i) || owesFiles(i))
+  const todo = mine.filter((i) => making(i) || owesFiles(i) || i.helping)
   const grabs = all.filter(free)
   const lateN = todo.filter(late).length
   const todayN = todo.filter(dueToday).length
@@ -356,12 +394,12 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
                 shown.length ? <Stages {...row} items={shown} hideWho={!everyone || !!who} /> : <Empty><p>{day ? `Nothing due on ${fmtDay(day)}.` : 'Nothing here right now.'}</p></Empty>
               ) : (
                 <>
-                  {(freelancer ? mine : todo).length ? <Stages {...row} items={mine} only={freelancer ? undefined : ['todo', 'in_progress', 'approved']} hideWho /> : <Empty><p>{freelancer ? 'Nothing assigned to you right now.' : grabs.length ? "You're clear. Take something below when you're ready." : "You're clear."}</p></Empty>}
+                  {(freelancer ? mine : todo).length ? <Stages {...row} items={freelancer ? mine : todo} hideWho /> : <Empty><p>{freelancer ? 'Nothing assigned to you right now.' : grabs.length ? "You're clear. Take something below when you're ready." : "You're clear."}</p></Empty>}
                   {studio && (
                     <>
                       <Group {...row} title="Up for grabs" icon="take" items={grabs} hideWho hint="Nobody has these yet" />
-                      <Group {...row} title="Ready to check" {...STAGE_LOOK.internal_review} items={all.filter((i) => i.stage === 'internal_review')} />
-                      <Group {...row} title="Final files to send" {...STAGE_LOOK.approved} items={all.filter((i) => owesFiles(i) && i.key !== user.id)} />
+                      <Group {...row} title="Ready to check" {...STAGE_LOOK.internal_review} items={all.filter((i) => i.stage === 'internal_review' && !i.helping)} />
+                      <Group {...row} title="Final files to send" {...STAGE_LOOK.approved} items={all.filter((i) => owesFiles(i) && !mine.includes(i))} />
                     </>
                   )}
                 </>

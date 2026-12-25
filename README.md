@@ -25,7 +25,9 @@ With `EMAIL_PROVIDER=log` (the default), login codes print in the terminal inste
 
 In the interface everything is called a task. In the code there are two kinds: a **deliverable** (client work with versions and approvals) and a **task** (a step inside a deliverable, or a studio job with no client). Clients never see steps or studio jobs.
 
-The studio home has two tabs, My tasks and All tasks, and either can be shown as a list or a board (`?tab=all`, `?as=board`, plus `view`, `client`, `who` and `day` filters). Both group work by stage. Work nobody has shows a "Take it" button. Cards open the work instead of dragging, because moving a stage means doing its step (uploading, checking, approving).
+The studio home has two tabs, My tasks and All tasks, and either can be shown as a list or a board (`?tab=all`, `?as=board`, plus `view`, `client`, `who` and `day` filters). Both group work by stage. Work nobody has shows a "Take it" button. Cards open the work instead of dragging, because moving a stage means uploading, checking or approving.
+
+Steps are an optional checklist inside a deliverable, one level only: type a line and press Enter, or paste a list. A person and a date are optional. Steps never get their own row, card, page or status. A person given a step sees its task under My tasks with "Your step", and a step's date counts in Due today and Overdue. A step that grows can be turned into its own task.
 
 `/d/new` is the one form for new work. Picking a client's project creates a deliverable, picking Studio creates a studio task. Files added there are uploaded once the task exists, and stay with the team.
 

@@ -450,6 +450,27 @@ legend { padding: 0; }
 .trio { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 12px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
 .trio div { display: flex; flex-direction: column; } .trio dd { font-weight: 500; } .trio dt { font-size: 14px; color: var(--muted); }
 
+/* ---------- Steps ---------- */
+.steps ul { list-style: none; padding: 0; margin-top: 6px; }
+.steps li { display: flex; align-items: flex-start; gap: 10px; border-bottom: 1px solid var(--line); }
+.steps .tick { width: 26px; height: 26px; margin: 11px 0 0; }
+.steps li > details { flex: 1; min-width: 0; }
+.steps .line { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 0; font-weight: 500; font-size: 15px; }
+.steps summary.line::after { content: none; }
+.steps .line .title { flex: 1; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.steps .is-done .line .title { color: var(--muted); text-decoration: line-through; }
+.steps details form { margin: 4px 0 18px; }
+.add-step { display: flex; align-items: center; gap: 12px; padding-left: 4px; color: var(--muted); }
+.steps > ul + .add-step { margin-top: 4px; }
+.add-step textarea { flex: 1; min-width: 0; min-height: 48px; height: 48px; padding: 11px 0; border-color: transparent; background: none; resize: none; overflow: hidden; }
+.add-step textarea:focus-visible { outline: none; border-bottom-color: var(--ink); border-radius: 0; }
+.add-step:has(textarea:placeholder-shown) .btn { visibility: hidden; }
+details.steps-none { margin-top: 0; } .steps-none[open] > summary { display: none; } .steps-none > .card { margin-top: 0; padding: 14px 20px 18px; } .steps-none .help { margin-top: 4px; }
+.count { display: inline-flex; align-items: center; gap: 3px; vertical-align: -2px; }
+.step-note { position: relative; z-index: 1; display: flex; gap: 9px; margin-top: 8px; pointer-events: none; } .step-note form { pointer-events: auto; }
+.step-note .what { min-width: 0; padding-top: 1px; display: flex; flex-wrap: wrap; gap: 0 10px; }
+.step-note .tick, .wk .step-note .tick { width: 24px; height: 24px; margin: 0; }
+
 /* ---------- Projects ---------- */
 .pcard { display: grid; gap: 16px; align-content: start; }
 .progress { display: grid; gap: 9px; }
@@ -470,7 +491,7 @@ legend { padding: 0; }
   /* The next step comes first when the side column folds under the work. */
   .split { display: flex; flex-direction: column; align-items: stretch; }
   .split > aside { display: contents; }
-  .split > aside > .next { order: -1; }
+  .split > aside > .next, .split > aside > :is(.steps, .steps-none) { order: -1; }
   .client-home > aside > .next { order: 0; } .at-a-glance { display: none; }
 }
 @media (max-width: 1000px) {

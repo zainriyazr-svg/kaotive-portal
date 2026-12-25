@@ -56,6 +56,11 @@ export const FinalsNote = (props: { d: Pick<Deliverable, 'stage' | 'cancelled_at
   return <p class="finals-note small t-green"><Icon name={d.release_hold ? 'lock' : d.finals ? 'send' : 'upload'} size={15} />{d.release_hold ? 'Release pending' : d.finals ? 'Final files ready to send' : 'Final files needed'}</p>
 }
 
+/** How many steps are ticked off, for lists. Nothing when a task has none. */
+export const StepCount = (props: { d: Pick<Deliverable, 'tasks_done' | 'tasks_total'> }) => props.d.tasks_total === 0 ? null : (
+  <span class="count nums" title={`${props.d.tasks_done} of ${props.d.tasks_total} steps done`}><Icon name="check" size={13} /><span aria-hidden="true">{props.d.tasks_done}/{props.d.tasks_total}</span><span class="sr">{props.d.tasks_done} of {props.d.tasks_total} steps done</span></span>
+)
+
 /** The coloured left edge of a row or card, first inside its <li>. */
 export const Edge = (props: { tone: Tone }) => <span class={`edge t-${props.tone}`}></span>
 

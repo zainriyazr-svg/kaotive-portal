@@ -341,7 +341,7 @@ test('large files arrive in parts and come back intact, with seeking', async () 
 test('tasks: assign, take, mark done, undo', async () => {
   const d = await make('Eid campaign', { assignee_id: 'team' })
   const add = async (form) => {
-    const r = await P.owner.post('/t', { back: `/d/${d}#tasks`, ...form })
+    const r = await P.owner.post('/t', { back: `/d/${d}#steps`, ...form })
     assert.equal(r.done, 'task', r.text.slice(0, 200))
     return sql(`SELECT id FROM tasks WHERE title='${form.title}'`)[0].id
   }
@@ -354,7 +354,8 @@ test('tasks: assign, take, mark done, undo', async () => {
 
   // The dashboard
   let home = await P.team.page('/')
-  for (const s of ['TASKOPEN', 'STUDIOTASK', 'Who has what', 'Up for grabs', 'Take it']) assert.ok(home.includes(s), s)
+  for (const s of ['Eid campaign', '0 of 2 steps done', 'STUDIOTASK', 'Who has what', 'Up for grabs', 'Take it']) assert.ok(home.includes(s), s)
+  assert.ok(!home.includes('TASKOPEN'), 'a step has no row of its own')
   assert.ok((await P.team.page('/?view=overdue')).includes('TASKCOPY'))
   assert.ok(!(await P.team.page('/?view=today')).includes('TASKCOPY'))
   assert.ok((await P.team.page('/?who=free2')).includes('TASKCOPY'))
@@ -382,6 +383,36 @@ test('tasks: assign, take, mark done, undo', async () => {
     const r = await P.team.req(`/t/${studio}/reopen`, { method: 'POST', body: new URLSearchParams({ back }) })
     assert.match(r.headers.get('location'), /^\/(?!\/)/, back)
   }
+})
+
+test('steps: typed or pasted into the task, optional, and big ones become tasks', async () => {
+  const d = await make('STEPHOME', { assignee_id: 'team' })
+  const steps = () => sql(`SELECT id, title, assignee_id FROM tasks WHERE deliverable_id='${d}' ORDER BY rowid`)
+  assert.ok((await P.team.page(`/d/${d}`)).includes('Add steps'))
+  assert.ok(!(await P.rev.page(`/d/${d}`)).includes('id="steps"'), 'nothing extra without steps')
+  await P.team.post('/t', { deliverable_id: d, title: '- Pick photos\r\n\r\n2. Write TASKWORDS\n3 sizes for stories' })
+  assert.deepEqual(steps().map((s) => s.title), ['Pick photos', 'Write TASKWORDS', '3 sizes for stories'])
+  const [photos, words, sizes] = steps()
+  assert.equal((await P.team.req(`/t/${words.id}`)).headers.get('location'), `/d/${d}#steps`)
+
+  // Given to someone, the task turns up for them. A late step makes its task late.
+  assert.ok(!(await P.owner.page('/')).includes('Your step'))
+  await P.team.post(`/t/${words.id}`, { title: 'Write TASKWORDS', assignee_id: 'owner', due_on: '2026-01-05' })
+  const mine = await P.owner.page('/')
+  assert.ok(mine.includes('STEPHOME') && mine.includes('Your step: '))
+  assert.ok((await P.team.page('/?view=overdue')).includes('STEPHOME'))
+  await P.owner.post(`/t/${words.id}/done`, { back: '/' })
+  assert.ok(!(await P.owner.page('/')).includes('Your step'))
+  assert.ok(!(await P.team.page('/?view=overdue')).includes('STEPHOME'))
+
+  // One that grew becomes a task in the same project, once, and stays with whoever had it
+  for (const who of ['rev', 'free2', 'a']) assert.equal((await P[who].post(`/t/${sizes.id}/split`)).status, 404, who)
+  const r = await P.team.post(`/t/${sizes.id}/split`)
+  assert.equal((await P.team.post(`/t/${sizes.id}/split`)).status, 404)
+  assert.deepEqual(sql(`SELECT title, project_id, assignee_id FROM deliverables WHERE id='${r.path.split('/')[2]}'`), [{ title: '3 sizes for stories', project_id: project, assignee_id: 'team' }])
+  await P.team.post(`/t/${photos.id}/delete`)
+  assert.deepEqual(steps().map((s) => s.title), ['Write TASKWORDS'])
+  for (const x of [d, r.path.split('/')[2]]) await P.team.post(`/d/${x}/cancel`, { reason: 'Stopped' })
 })
 
 test('tasks: who can see and do what', async () => {

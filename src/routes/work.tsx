@@ -6,7 +6,7 @@ import { covers, getDeliverable, getTask, listDeliverables, logEvent } from '../
 import { newId } from '../crypto'
 import { Avatar, Layout, Title } from '../layout'
 import { Icon } from '../icons'
-import { Due, Edge, edgeTone, FinalsNote, Person, StagePill, TYPE_ICON, TypeTile } from '../ui'
+import { Due, Edge, edgeTone, FinalsNote, Person, StagePill, StepCount, TYPE_ICON, TypeTile } from '../ui'
 import { alone, readProject } from './projects'
 import { TakeButton, tellAssignee } from './tasks'
 import { notify } from '../notify'
@@ -23,7 +23,7 @@ export const DeliverableRows = (props: { rows: Deliverable[]; user: User; art?: 
           <div class="lead">{props.art?.has(d.id) ? <span class="tile art"><img src={`/files/${props.art.get(d.id)}`} alt="" loading="lazy" /></span> : <TypeTile type={d.type} />}</div>
           <div class="main">
             <a class="title" href={`/d/${d.id}`}>{d.title}</a>
-            <div class="small muted">{TYPES[d.type] ?? 'Other'}</div>
+            <div class="small muted">{TYPES[d.type] ?? 'Other'} <StepCount d={d} /></div>
             {isStudio(props.user) && <FinalsNote d={d} />}
           </div>
           <div class="meta">
