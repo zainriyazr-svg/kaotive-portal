@@ -53,6 +53,11 @@ export type Deliverable = {
   review_required: number
   assignee_name: string | null
   sent_at: number | null
+  /** 1 while the owner holds this project's final files. */
+  release_hold: number
+  /** Final files uploaded, and files of any kind the client can download. */
+  finals: number
+  released: number
   tasks_total: number
   tasks_done: number
   /** Comma-separated ids of everyone with a task on this deliverable. */

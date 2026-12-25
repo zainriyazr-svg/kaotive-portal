@@ -52,6 +52,8 @@ People, clients and work types stay neutral. The dashboard tiles only light up w
 
 Client > project (or retainer cycle) > deliverable > versions. A deliverable goes To do, In progress, Internal review, Client review, Approved, Delivered.
 
+Approval doesn't finish a task. It stays open, and can go overdue, until the final files are sent. Sending them from the portal lets the client download them. "Already sent another way" only records where they went. A freelancer's part ends at approval, because only the studio sends final files.
+
 - A version is locked once submitted. Any change means a new version, which needs a fresh approval.
 - Every stage change goes through `move()` in `src/data.ts`. It only applies if the deliverable is still on the version the person was looking at, so a stale page can't approve the wrong thing.
 - Permission rules are all in `src/access.ts`. `clientBundle()` in `src/data.ts` removes everything internal before a client page is built.

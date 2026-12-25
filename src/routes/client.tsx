@@ -9,10 +9,10 @@ import { previewKind } from '../storage'
 import { fmtSize, TYPES } from '../util'
 
 // Clients see three simple states. Internal stages, team dates and names stay on our side.
-const clientLook = ({ stage }: Deliverable): { tone: Tone; icon: IconName; label: string } => {
+const clientLook = ({ stage, released }: Deliverable): { tone: Tone; icon: IconName; label: string } => {
   if (stage === 'client_review') return { tone: 'yellow', icon: 'eye', label: 'Ready for you' }
   if (stage === 'approved') return { ...STAGE_LOOK.approved, label: 'Approved' }
-  if (stage === 'delivered') return { ...STAGE_LOOK.delivered, label: 'Files ready' }
+  if (stage === 'delivered') return { ...STAGE_LOOK.delivered, label: released ? 'Files ready' : 'Delivered' }
   return { ...STAGE_LOOK.in_progress, label: 'In progress' }
 }
 const ClientPill = (props: { d: Deliverable }) => {

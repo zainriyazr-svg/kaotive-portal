@@ -6,6 +6,9 @@ import { now, str } from './util'
 const D_SELECT = `SELECT d.*, p.name AS project_name, p.client_id, c.name AS client_name, c.phone AS client_phone,
     c.review_required, u.name AS assignee_name,
     (SELECT v.published_at FROM versions v WHERE v.id = d.current_version_id) AS sent_at,
+    p.release_hold,
+    (SELECT COUNT(*) FROM files f WHERE f.deliverable_id = d.id AND f.status = 'ready' AND f.category = 'final') AS finals,
+    (SELECT COUNT(*) FROM files f WHERE f.deliverable_id = d.id AND f.released_at IS NOT NULL) AS released,
     (SELECT COUNT(*) FROM tasks t WHERE t.deliverable_id = d.id) AS tasks_total,
     (SELECT COUNT(*) FROM tasks t WHERE t.deliverable_id = d.id AND t.done_at IS NOT NULL) AS tasks_done,
     (SELECT group_concat(t.assignee_id) FROM tasks t WHERE t.deliverable_id = d.id) AS task_people

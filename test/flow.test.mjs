@@ -203,6 +203,44 @@ test('approval outside the portal, and approval not required', async () => {
   assert.ok(!(await P.a.page(`/d/${e}`)).includes('EXEMPTREASON'))
 })
 
+test('an approved task stays open until its final files are sent', async () => {
+  const d = await make('LATEFINALS', { assignee_id: 'free', due_on: '2026-01-05' })
+  await P.free.post(`/d/${d}/submit`, { caption: 'x', action: 'submit' })
+  const v = current(d)
+  await P.team.post(`/d/${d}/exempt`, { version_id: v, note: 'x' })
+  assert.equal(stage(d), 'approved')
+  const overdue = async () => (await P.team.page('/?view=overdue')).includes('LATEFINALS')
+  assert.ok(await overdue(), 'approved but not sent still counts as overdue')
+  const list = await P.team.page('/?view=finals')
+  assert.ok(list.includes('LATEFINALS') && list.includes('Final files needed'))
+  assert.ok((await P.team.page('/')).includes('LATEFINALS'), 'shown to the team even when a freelancer made it')
+  // The freelancer's part is over, and only the studio is asked for the files
+  const theirs = await P.free.page(`/d/${d}`)
+  assert.ok(!/\d days? late/.test(theirs) && !theirs.includes('Mark as sent'))
+  for (const who of ['free', 'rev', 'a']) assert.equal((await P[who].post(`/d/${d}/deliver`, { version_id: v, sent_on: 'WhatsApp' })).status, 404, who)
+
+  const fin = await P.team.upload(d, 'final', 'late-final.png', PNG)
+  assert.ok((await P.team.page('/?view=finals')).includes('Final files ready to send'))
+  assert.equal(stage(d), 'approved', 'uploading alone does not finish it')
+
+  sql(`UPDATE projects SET release_hold=1 WHERE id='${project}'`)
+  assert.ok((await P.team.post(`/d/${d}/deliver`, { version_id: v, sent_on: 'WhatsApp' })).error, 'held')
+  assert.ok(!(await P.rev.page('/')).includes('Release pending'))
+  sql(`UPDATE projects SET release_hold=0 WHERE id='${project}'`)
+
+  assert.equal((await P.team.post(`/d/${d}/deliver`, { version_id: v, sent_on: 'WhatsApp' })).done, 'elsewhere')
+  assert.equal(stage(d), 'delivered')
+  assert.ok(!(await overdue()))
+  assert.equal(await P.a.status(`/files/${fin.id}`), 404, 'sent another way opens nothing in the portal')
+  assert.ok(!(await P.a.page(`/d/${d}`)).includes('Files ready'))
+
+  // It can't skip approval
+  const e = await make('Not approved')
+  await P.team.post(`/d/${e}/submit`, { caption: 'x', action: 'submit' })
+  assert.ok((await P.team.post(`/d/${e}/deliver`, { version_id: current(e), sent_on: 'WhatsApp' })).error)
+  assert.equal(stage(e), 'internal_review')
+})
+
 test('secure links: one version, one person, can be turned off, stop working when replaced', async () => {
   const d = await make('Poster')
   const f = await P.team.upload(d, 'review', 'poster.png', PNG)

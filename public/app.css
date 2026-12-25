@@ -366,6 +366,8 @@ dialog .row .btn { flex: 1; }
 .notice.undo { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 8px; overflow-wrap: anywhere; }
 .notice.undo .btn { white-space: nowrap; }
 
+.finals-note { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: var(--c); font-weight: 500; }
+
 /* The status edge: scan the list by colour. */
 .edge { position: absolute; inset: 0 auto 0 0; width: 24px; border-radius: inherit; border-start-end-radius: 0; border-end-end-radius: 0; background: linear-gradient(var(--c), var(--c)) no-repeat 0 / 4px 100%; pointer-events: none; } /* wider than the bar, so it follows the rounded corners */
 .edge.t-red { --c: #ff5a52; } /* stronger than the chip red, so a thin bar never passes for orange */
