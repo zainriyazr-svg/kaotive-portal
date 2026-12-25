@@ -4,7 +4,7 @@ import { canTickTask, isStudio } from '../access'
 import { covers, getTask, listDeliverables } from '../data'
 import { Avatar, Layout, Title } from '../layout'
 import { Icon, type IconName } from '../icons'
-import { Due, Edge, edgeTone, HoldChip, isLate, Person, STAGE_LOOK, StagePill, TypeTile, type Tone } from '../ui'
+import { Due, Edge, edgeTone, FinalsNote, HoldChip, isLate, Person, STAGE_LOOK, StagePill, TypeTile, type Tone } from '../ui'
 import { addDays, fmtDay, now, STAGES, today, TYPES } from '../util'
 import { openTasks, TakeButton, TickButton } from './tasks'
 
@@ -19,6 +19,7 @@ type Item = {
   due_on: string | null
   stage: Stage
   hold: Deliverable['hold']
+  settled?: boolean           // nothing left for the person looking at it
   cover?: string              // file id of the newest artwork
   d?: Deliverable
   t?: Task
@@ -28,9 +29,10 @@ const join = (...parts: (string | null | false)[]) => parts.filter(Boolean).join
 const keyOf = (x: { assignee_id: string | null; external_name: string | null }) => x.assignee_id ?? (x.external_name ? `x:${x.external_name}` : null)
 
 /** Freelancers aren't told which project their work belongs to. */
-const fromDeliverable = (d: Deliverable, user: User, cover?: string): Item => ({
+const fromDeliverable = (d: Deliverable, cover?: string, freelancer?: boolean): Item => ({
+  settled: freelancer && d.stage === 'approved',
   href: `/d/${d.id}`, title: d.title, who: d.assignee_name ?? d.external_name, key: keyOf(d), client: d.client_name, due_on: d.due_on, stage: d.stage, hold: d.hold, cover, d,
-  sub: join(d.client_name, user.role === 'freelancer' ? TYPES[d.type] ?? 'Other' : d.project_name),
+  sub: join(d.client_name, freelancer ? TYPES[d.type] ?? 'Other' : d.project_name),
 })
 const fromTask = (t: Task): Item => ({
   href: `/t/${t.id}`, title: t.title, who: t.assignee_name ?? t.external_name, key: keyOf(t), client: t.client_name, due_on: t.due_on, stage: 'todo', hold: t.hold, t,
@@ -38,10 +40,14 @@ const fromTask = (t: Task): Item => ({
 })
 
 // ---------- What counts as what ----------
-const open = (i: Item) => i.stage !== 'approved' && i.stage !== 'delivered'
+/** Open until the final files are sent. A freelancer's part ends at approval, because the studio sends the files. */
+const open = (i: Item) => i.stage !== 'delivered' && !i.settled
 /** Still being made, so the ball is with whoever has it. */
 const making = (i: Item) => i.stage === 'todo' || i.stage === 'in_progress'
-const late = (i: Item) => isLate({ ...i, cancelled_at: null })
+/** Approved, so the studio owes the client its final files. */
+const owesFiles = (i: Item) => i.stage === 'approved' && !i.settled
+const dated = (i: Item) => ({ due_on: i.due_on, stage: i.settled ? 'delivered' as const : i.stage, hold: i.hold, cancelled_at: null })
+const late = (i: Item) => isLate(dated(i))
 const dueToday = (i: Item) => open(i) && i.due_on === today()
 const free = (i: Item) => making(i) && !i.key
 
@@ -52,6 +58,7 @@ const VIEWS: View[] = [
   { id: 'today', label: 'Due today', tile: { tone: 'orange', icon: 'calendar' }, match: dueToday },
   { id: 'review', label: 'Internal review', tile: STAGE_LOOK.internal_review, match: (i) => i.stage === 'internal_review' },
   { id: 'client', label: 'Client review', tile: STAGE_LOOK.client_review, match: (i) => i.stage === 'client_review' },
+  { id: 'finals', label: 'Final files to send', match: owesFiles },
   { id: 'unassigned', label: 'Up for grabs', match: free },
   { id: 'held', label: 'Blocked or on hold', match: (i) => open(i) && !!i.hold },
 ]
@@ -67,7 +74,7 @@ const Cover = (props: { i: Item }) => props.i.cover
   : <TypeTile type={props.i.d!.type} />
 
 /** Status by colour, so a long list can be scanned without reading the rows. */
-const Mark = (props: { i: Item }) => <Edge tone={edgeTone({ ...props.i, cancelled_at: null })} />
+const Mark = (props: { i: Item }) => <Edge tone={edgeTone(dated(props.i))} />
 
 const Row = (props: RowOptions & { i: Item }) => {
   const { i, user, back } = props
@@ -77,10 +84,10 @@ const Row = (props: RowOptions & { i: Item }) => {
       <Mark i={i} />
       <div class={`wk ${props.hideWho ? 'mine' : ''}`}>
         <div class="lead">{i.d ? <Cover i={i} /> : canTickTask(user, i.t!) ? <TickButton t={i.t!} back={back} /> : <span class="tick still"><Icon name="check" size={16} /></span>}</div>
-        <div class="main"><a class="title" href={i.href}>{i.title}</a><div class="small muted">{i.sub}</div></div>
+        <div class="main"><a class="title" href={i.href}>{i.title}</a><div class="small muted">{i.sub}</div>{i.d && isStudio(user) && <FinalsNote d={i.d} />}</div>
         <div class="meta">
           {!props.hideWho && <span class="owner small soft"><Person name={i.who} /></span>}
-          <span class="when"><Due d={{ due_on: i.due_on, stage: i.stage, cancelled_at: null }} /></span>
+          <span class="when"><Due d={dated(i)} /></span>
         </div>
         <div class="end">{take ? <TakeButton href={i.href} title={i.title} back={back} /> : <StagePill d={{ stage: i.stage, hold: i.hold, cancelled_at: null }} />}</div>
       </div>
@@ -113,6 +120,7 @@ const Card = (props: RowOptions & { i: Item }) => {
       <div>
         <a class="title" href={i.href}>{i.title}</a>
         <p class="small muted">{i.sub}</p>
+        {i.d && isStudio(user) && <FinalsNote d={i.d} />}
       </div>
       {i.d && i.d.tasks_total > 0 && (
         <div class="tasks small muted nums">
@@ -121,7 +129,7 @@ const Card = (props: RowOptions & { i: Item }) => {
         </div>
       )}
       <div class="foot">
-        <Due d={{ due_on: i.due_on, stage: i.stage, cancelled_at: null }} />
+        <Due d={dated(i)} />
         {isStudio(user) && free(i) ? <TakeButton href={i.href} title={i.title} back={back} /> : <Person name={i.who} compact />}
       </div>
     </li>
@@ -132,7 +140,7 @@ const HINT: Partial<Record<Stage, string>> = {
   in_progress: 'Nothing being made',
   internal_review: 'Nothing to check',
   client_review: 'Nothing with clients',
-  approved: 'Nothing to deliver',
+  approved: 'No final files to send',
 }
 /** Moving a card means doing its step (uploading, checking, approving), so cards open the work instead of dragging. */
 const Board = (props: RowOptions & { items: Item[] }) => (
@@ -156,7 +164,7 @@ const WhoHasWhat = (props: { items: Item[]; people: { id: string; name: string }
   // Freelancers, and anyone who still holds work after losing access, appear only while they have some.
   for (const i of props.items) if (i.key && !names.has(i.key)) names.set(i.key, i.who ?? 'Someone')
   const rows = [...names].map(([key, name]) => {
-    const all = props.items.filter((i) => i.key === key && making(i))
+    const all = props.items.filter((i) => i.key === key && (making(i) || (owesFiles(i) && props.people.some((p) => p.id === key))))
     return { key, name, all, late: all.filter(late).length, next: all.filter((i) => !i.hold).sort(byDue)[0] }
   }).filter((r) => r.all.length > 0 || props.people.some((p) => p.id === r.key))
   return (
@@ -229,7 +237,7 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
     q.ticked ? getTask(env, q.ticked) : null,
     covers(env, freelancer ? user.id : undefined),
   ])
-  const all = [...ds.map((d) => fromDeliverable(d, user, art.get(d.id))), ...ts.map(fromTask)].sort(byDue)
+  const all = [...ds.map((d) => fromDeliverable(d, art.get(d.id), freelancer)), ...ts.map(fromTask)].sort(byDue)
   const mine = all.filter((i) => i.key === user.id)
 
   // Filters only make sense on the full list, so asking for one opens it. Reviewers have no work of their own.
@@ -257,7 +265,7 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
   const filtered = !!(view || who || client || day)
   const focused = freelancer || !!(view || who || client) // one question asked, so only its answer on the page
 
-  const todo = mine.filter(making)
+  const todo = mine.filter((i) => making(i) || owesFiles(i))
   const grabs = all.filter(free)
   const lateN = todo.filter(late).length
   const todayN = todo.filter(dueToday).length
@@ -348,12 +356,12 @@ export async function studioHome(env: AppEnv['Bindings'], user: User, q: Record<
                 shown.length ? <Stages {...row} items={shown} hideWho={!everyone || !!who} /> : <Empty><p>{day ? `Nothing due on ${fmtDay(day)}.` : 'Nothing here right now.'}</p></Empty>
               ) : (
                 <>
-                  {(freelancer ? mine : todo).length ? <Stages {...row} items={mine} only={freelancer ? undefined : ['todo', 'in_progress']} hideWho /> : <Empty><p>{freelancer ? 'Nothing assigned to you right now.' : grabs.length ? "You're clear. Take something below when you're ready." : "You're clear."}</p></Empty>}
+                  {(freelancer ? mine : todo).length ? <Stages {...row} items={mine} only={freelancer ? undefined : ['todo', 'in_progress', 'approved']} hideWho /> : <Empty><p>{freelancer ? 'Nothing assigned to you right now.' : grabs.length ? "You're clear. Take something below when you're ready." : "You're clear."}</p></Empty>}
                   {studio && (
                     <>
                       <Group {...row} title="Up for grabs" icon="take" items={grabs} hideWho hint="Nobody has these yet" />
                       <Group {...row} title="Ready to check" {...STAGE_LOOK.internal_review} items={all.filter((i) => i.stage === 'internal_review')} />
-                      <Group {...row} title="Ready to deliver" {...STAGE_LOOK.approved} items={all.filter((i) => i.stage === 'approved')} />
+                      <Group {...row} title="Final files to send" {...STAGE_LOOK.approved} items={all.filter((i) => owesFiles(i) && i.key !== user.id)} />
                     </>
                   )}
                 </>

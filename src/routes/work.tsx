@@ -6,7 +6,7 @@ import { covers, getDeliverable, getTask, listDeliverables, logEvent } from '../
 import { newId } from '../crypto'
 import { Avatar, Layout, Title } from '../layout'
 import { Icon } from '../icons'
-import { Due, Edge, edgeTone, Person, StagePill, TYPE_ICON, TypeTile } from '../ui'
+import { Due, Edge, edgeTone, FinalsNote, Person, StagePill, TYPE_ICON, TypeTile } from '../ui'
 import { alone, readProject } from './projects'
 import { TakeButton, tellAssignee } from './tasks'
 import { notify } from '../notify'
@@ -24,6 +24,7 @@ export const DeliverableRows = (props: { rows: Deliverable[]; user: User; art?: 
           <div class="main">
             <a class="title" href={`/d/${d.id}`}>{d.title}</a>
             <div class="small muted">{TYPES[d.type] ?? 'Other'}</div>
+            {isStudio(props.user) && <FinalsNote d={d} />}
           </div>
           <div class="meta">
             <span class="owner small soft">

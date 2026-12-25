@@ -41,13 +41,20 @@ export const StagePill = (props: { d: Pick<Deliverable, 'stage' | 'hold' | 'canc
   return <Chip {...STAGE_LOOK[d.stage]}>{STAGE_LABEL[d.stage]}</Chip>
 }
 
-/** Past its date with work still to do. */
+/** Past its date and not finished. Approved work still needs its final files sent, so it counts too. */
 export const isLate = (d: Pick<Deliverable, 'due_on' | 'stage' | 'cancelled_at'>) =>
-  !!d.due_on && !d.cancelled_at && d.stage !== 'approved' && d.stage !== 'delivered' && d.due_on < today()
+  !!d.due_on && !d.cancelled_at && d.stage !== 'delivered' && d.due_on < today()
 
 /** The one colour that sums a task up. Late wins, then a hold, then its stage. */
 export const edgeTone = (d: Pick<Deliverable, 'due_on' | 'stage' | 'hold' | 'cancelled_at'>): Tone =>
   d.cancelled_at ? 'grey' : isLate(d) || d.hold === 'blocked' ? 'red' : d.hold ? 'orange' : STAGE_LOOK[d.stage].tone
+
+/** What an approved task still needs. It's finished once the final files are sent. */
+export const FinalsNote = (props: { d: Pick<Deliverable, 'stage' | 'cancelled_at' | 'finals' | 'release_hold'> }) => {
+  const { d } = props
+  if (d.stage !== 'approved' || d.cancelled_at) return null
+  return <p class="finals-note small t-green"><Icon name={d.release_hold ? 'lock' : d.finals ? 'send' : 'upload'} size={15} />{d.release_hold ? 'Release pending' : d.finals ? 'Final files ready to send' : 'Final files needed'}</p>
+}
 
 /** The coloured left edge of a row or card, first inside its <li>. */
 export const Edge = (props: { tone: Tone }) => <span class={`edge t-${props.tone}`}></span>
@@ -81,7 +88,7 @@ const lateBy = (due: string, today: string) => {
 export const Due = (props: { d: Pick<Deliverable, 'due_on' | 'stage' | 'cancelled_at'> }) => {
   const { due_on, stage, cancelled_at } = props.d
   if (!due_on) return <span class="due muted small">No date</span>
-  const open = !cancelled_at && stage !== 'approved' && stage !== 'delivered'
+  const open = !cancelled_at && stage !== 'delivered'
   const t = today()
   const late = isLate(props.d)
   const soon = open && !late && due_on <= addDays(t, 2)
